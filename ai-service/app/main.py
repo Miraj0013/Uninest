@@ -1,0 +1,13 @@
+"""UniNest AI service entry point.
+
+Run with:  uv run uvicorn app.main:app --reload --port 8001
+"""
+
+from fastapi import FastAPI
+
+from app import config
+from app.api import health
+
+app = FastAPI(title="UniNest AI Service", version=config.VERSION)
+
+app.include_router(health.router)

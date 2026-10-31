@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / React
+node_modules/
+dist/
+
+# Laravel
+backend/vendor/
+backend/.env
+backend/storage/*.key
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Large local artifacts (never commit)
+models/*
+!models/.gitkeep
+data/*
+!data/.gitkeep
+*.gguf
+*.safetensors
+*.bin
+*.faiss
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
