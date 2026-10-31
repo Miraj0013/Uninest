@@ -21,10 +21,19 @@ React frontend → Laravel API → Python FastAPI AI service. One-month deadline
 ## Layout
 
 - `ai-service/app/main.py`: FastAPI app; register routers here.
-- `ai-service/app/config.py`: settings from env vars (`AI_SERVICE_HOST`, `AI_SERVICE_PORT`).
-- `ai-service/app/api/`: one module per router (e.g. `health.py`).
-- `ai-service/tests/`: pytest, using `fastapi.testclient.TestClient`.
+- `ai-service/app/config.py`: settings from env vars (`AI_SERVICE_HOST`, `AI_SERVICE_PORT`, `AI_MAX_UPLOAD_MB`). Read them as `config.X` at call time so tests can monkeypatch.
+- `ai-service/app/api/`: one module per router (`health.py`, `documents.py`). Routers do HTTP validation only.
+- `ai-service/app/documents/`: document processing, no FastAPI imports (reusable by the RAG pipeline).
+  - `pdf_extractor.py`: `extract_pdf_text(bytes) -> ExtractedPDF`; raises `PDFExtractionError` subclasses, each with a `code`.
+  - `schemas.py`: Pydantic response models.
+- `ai-service/tests/`: pytest, using `fastapi.testclient.TestClient`. `tests/pdf_factory.py` builds PDFs in memory; don't commit binary fixtures.
 - `backend/`, `frontend/`, `notebooks/`: not started yet.
+
+## API conventions
+
+- Errors: `HTTPException(detail={"error": "<snake_case_code>", "message": "<text>"})`.
+- Uploads are processed in memory and never stored by the AI service (Laravel owns file storage).
+- Page numbers are 1-based; pages without text stay in the output with `text: ""`.
 
 ## Commands (run from `ai-service/`)
 
@@ -45,4 +54,6 @@ uv add <pkg> / uv add --dev <pkg>                  # add dependency
 
 ## Known notes
 
+- **PyMuPDF is pinned `>=1.28,<2`.** PyMuPDF 2.0 pulls in onnxruntime, numpy, networkx and layout packages (~240 MB) that we don't need for text extraction. Don't upgrade past 1.x without asking.
+- OCR for scanned PDFs is not implemented yet; such files return `422 no_extractable_text`.
 - pytest shows a `StarletteDeprecationWarning` about `httpx` in TestClient. It is harmless. Don't swap in `httpx2` until that package has been checked.

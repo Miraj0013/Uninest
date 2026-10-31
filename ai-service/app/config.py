@@ -7,3 +7,7 @@ VERSION = "0.1.0"
 
 HOST = os.getenv("AI_SERVICE_HOST", "127.0.0.1")
 PORT = int(os.getenv("AI_SERVICE_PORT", "8001"))
+
+# Uploads larger than this are rejected with HTTP 413.
+MAX_UPLOAD_MB = int(os.getenv("AI_MAX_UPLOAD_MB", "20"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
