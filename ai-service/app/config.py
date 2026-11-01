@@ -15,3 +15,10 @@ MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 # Text chunking (in characters). Overlap must be smaller than the chunk size.
 CHUNK_SIZE = int(os.getenv("AI_CHUNK_SIZE", "1000"))
 CHUNK_OVERLAP = int(os.getenv("AI_CHUNK_OVERLAP", "150"))
+
+# Embeddings. The model runs locally on the CPU; it is downloaded once to
+# ~/.cache/huggingface the first time it is loaded.
+EMBEDDING_MODEL_NAME = os.getenv("AI_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+EMBEDDING_DIMENSION = int(os.getenv("AI_EMBEDDING_DIMENSION", "384"))  # must match the model
+EMBEDDING_BATCH_SIZE = int(os.getenv("AI_EMBEDDING_BATCH_SIZE", "32"))
+EMBEDDING_DEVICE = os.getenv("AI_EMBEDDING_DEVICE", "cpu")

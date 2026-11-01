@@ -6,16 +6,32 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.162.0",
+    "numpy>=2.5.4",
     "pymupdf>=1.28,<2",
     "python-multipart>=0.0.32",
+    "sentence-transformers>=6.2.0",
+    "torch>=2.15.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "integration: uses the real embedding model; skipped unless UNINEST_RUN_MODEL_TESTS=1",
+]
 
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
     "pytest>=9.2.0",
 ]
+
+# Install PyTorch from the official CPU-only index. The default PyPI build
+# bundles several GB of CUDA libraries that this project does not use.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]

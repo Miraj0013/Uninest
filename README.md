@@ -22,7 +22,7 @@ React (Vite)  ──HTTP──▶  Laravel API  ──HTTP──▶  Python AI s
 ```
 Uninest/
 ├── ai-service/     Python FastAPI AI service (active)
-│   ├── app/        application code (main.py, config.py, api/, documents/)
+│   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/)
 │   └── tests/      pytest tests
 ├── backend/        Laravel API (not started)
 ├── frontend/       React app (not started)
@@ -38,12 +38,13 @@ Uninest/
 | 1. Project structure + AI service `/health` | ✅ done, tested |
 | 2. PDF upload + page-by-page text extraction | ✅ done, tested |
 | 3. Text chunking (page-aware, with overlap) | ✅ done, tested |
-| 4. MiniLM embeddings + FAISS retrieval | planned |
-| 5. Local LLM answers + summaries | planned |
-| 6. LoRA fine-tuning on Colab | planned |
-| 7. Laravel API | planned |
-| 8. React UI | planned |
-| 9. Integration, evaluation, docs | planned |
+| 4. Text embeddings (local MiniLM, CPU) | ✅ done, tested |
+| 5. FAISS vector index + retrieval | planned |
+| 6. Local LLM answers + summaries | planned |
+| 7. LoRA fine-tuning on Colab | planned |
+| 8. Laravel API | planned |
+| 9. React UI | planned |
+| 10. Integration, evaluation, docs | planned |
 
 ## Prerequisites
 
@@ -60,6 +61,10 @@ uv sync
 
 `uv sync` creates `ai-service/.venv` and installs the exact versions from `uv.lock`.
 
+- **Size:** about 1.2 GB, mostly PyTorch (needed by Sentence Transformers).
+- **CPU-only PyTorch:** `pyproject.toml` tells uv to install `torch` from PyTorch's official CPU-only index (`download.pytorch.org/whl/cpu`). The default PyPI build adds 3–5 GB of NVIDIA/CUDA libraries this project doesn't use.
+- **Model:** the embedding model (`all-MiniLM-L6-v2`, ~90 MB) is **not** downloaded by `uv sync`. It is downloaded once to `~/.cache/huggingface` the first time it is loaded, and loaded from that cache without network access afterwards.
+
 <details>
 <summary>Alternative without uv (plain pip)</summary>
 
@@ -67,7 +72,8 @@ uv sync
 cd ai-service
 python3 -m venv .venv
 source .venv/bin/activate
-pip install fastapi "uvicorn[standard]" python-multipart "pymupdf>=1.28,<2" pytest httpx
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install fastapi "uvicorn[standard]" python-multipart "pymupdf>=1.28,<2" sentence-transformers numpy pytest httpx
 ```
 Then drop the `uv run` prefix from the commands below.
 </details>
@@ -157,6 +163,39 @@ Rules:
 - Output is deterministic: the same pages and settings always give the same chunks and IDs.
 - Invalid settings raise `ChunkingConfigError`: `chunk_size <= 0`, `chunk_overlap < 0`, or `chunk_overlap >= chunk_size`.
 
+## AI service: text embeddings
+
+`app/embeddings/embedder.py` turns chunks into vectors with the local model
+[`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) on the CPU.
+It is a Python module (no HTTP endpoint yet). No external API is called.
+
+```python
+from app.embeddings.embedder import embed_chunks
+
+result = embed_chunks(chunks)      # chunks from chunk_pages(...)
+result.vectors                     # numpy float32 array, shape (len(result.chunks), 384)
+result.chunks[i]                   # TextChunk (chunk_id, filename, page_number, chunk_index, text) for row i
+```
+
+**How text becomes an embedding:** the model splits a chunk into word pieces (tokens), runs them through a small neural network (6 transformer layers), and averages the result into 384 numbers. Texts with similar meaning get vectors pointing in similar directions, so "How do plants make food?" lands close to a chunk about photosynthesis and far from one about the French Revolution.
+
+Behavior:
+- **One vector per non-empty chunk.** Empty/whitespace chunks are skipped; `result.chunks` lists exactly the chunks that were embedded, in row order.
+- **Format:** `float32`, C-contiguous, shape `(n, 384)`, ready for `faiss.Index.add()`. Empty input returns shape `(0, 384)` without loading the model.
+- **Normalization:** every vector is L2-normalized to length 1, so dot product = cosine similarity. A FAISS `IndexFlatIP` (inner product) index will therefore do cosine-similarity search.
+- **Validation:** raises `EmbeddingError` if the model returns the wrong shape (not `n × 384`), NaN/infinite values, or an all-zero vector.
+- **Batching:** all chunks go to the model in one `encode` call, which processes `AI_EMBEDDING_BATCH_SIZE` (default 32) at a time.
+- **Model loaded once per process** and reused by every later call (thread-safe). Loading uses the local cache only; it downloads only if the model isn't cached yet.
+
+Performance measured on this laptop (CPU only):
+
+| | |
+|---|---|
+| First model load in a new process | ~11 s (most of it is importing PyTorch); the very first run after install is slower (~40 s) while Python builds its bytecode cache |
+| Embedding speed | ~20 chunks/s (1,000-character chunks), so a 60-chunk / ~20-page PDF takes ~3 s |
+| Memory | ~720 MB peak for the process with the model loaded |
+| Token length | a 1,000-character chunk is ~120–190 tokens, below the model's 256-token limit (no truncation) |
+
 ## Configuration (environment variables)
 
 | Variable | Default | Meaning |
@@ -166,12 +205,25 @@ Rules:
 | `AI_MAX_UPLOAD_MB` | `20` | maximum upload size in MB |
 | `AI_CHUNK_SIZE` | `1000` | maximum characters per chunk |
 | `AI_CHUNK_OVERLAP` | `150` | maximum characters shared between neighbouring chunks (must be < chunk size) |
+| `AI_EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Sentence Transformers model name |
+| `AI_EMBEDDING_DIMENSION` | `384` | expected vector size; must match the model |
+| `AI_EMBEDDING_BATCH_SIZE` | `32` | chunks encoded per batch (lower it to save memory) |
+| `AI_EMBEDDING_DEVICE` | `cpu` | PyTorch device |
 
 ## AI service: test
 
 ```bash
 cd ai-service
 uv run pytest -v
+```
+
+The regular suite uses a fake embedding model and never downloads or loads the real one
+(`tests/conftest.py` makes any attempt fail). The 3 real-model tests are skipped by default.
+To run them (downloads ~90 MB the first time):
+
+```bash
+cd ai-service
+UNINEST_RUN_MODEL_TESTS=1 uv run pytest -v -m integration
 ```
 
 ## Adding a dependency
