@@ -37,12 +37,13 @@ Uninest/
 |---|---|
 | 1. Project structure + AI service `/health` | ✅ done, tested |
 | 2. PDF upload + page-by-page text extraction | ✅ done, tested |
-| 3. Chunking, MiniLM embeddings + FAISS retrieval | planned |
-| 4. Local LLM answers + summaries | planned |
-| 5. LoRA fine-tuning on Colab | planned |
-| 6. Laravel API | planned |
-| 7. React UI | planned |
-| 8. Integration, evaluation, docs | planned |
+| 3. Text chunking (page-aware, with overlap) | ✅ done, tested |
+| 4. MiniLM embeddings + FAISS retrieval | planned |
+| 5. Local LLM answers + summaries | planned |
+| 6. LoRA fine-tuning on Colab | planned |
+| 7. Laravel API | planned |
+| 8. React UI | planned |
+| 9. Integration, evaluation, docs | planned |
 
 ## Prerequisites
 
@@ -125,6 +126,37 @@ Errors return `{"detail": {"error": "<code>", "message": "<human-readable text>"
 | 422 | `empty_pdf` | PDF has zero pages |
 | 422 | `no_extractable_text` | no page has text (blank or scanned/image-only; OCR not supported yet) |
 
+## AI service: text chunking
+
+`app/documents/chunker.py` splits extracted pages into smaller chunks for retrieval. It is a Python module (no HTTP endpoint yet).
+
+```python
+from app.documents.pdf_extractor import extract_pdf_text
+from app.documents.chunker import chunk_pages
+
+pages = extract_pdf_text(pdf_bytes).pages
+chunks = chunk_pages(pages, filename="lecture.pdf")            # defaults: 1000 / 150
+chunks = chunk_pages(pages, "lecture.pdf", chunk_size=500, chunk_overlap=50)
+```
+
+Each chunk is a `TextChunk` with `chunk_id`, `filename`, `page_number`, `chunk_index`, `text`:
+
+```
+chunk_id="lecture.pdf#p1-c0"  page_number=1  chunk_index=0  text="A binary search tree keeps keys ..."
+chunk_id="lecture.pdf#p1-c1"  page_number=1  chunk_index=1  text="logarithmic height. A binary ..."
+chunk_id="lecture.pdf#p3-c0"  page_number=3  chunk_index=0  text="Hash tables map keys ..."
+```
+
+Rules:
+- Each page is chunked separately, so a chunk never mixes text from two pages.
+- Whitespace is collapsed to single spaces.
+- A chunk is at most `chunk_size` characters. It ends at the last space so words aren't cut. A word is only cut when there is no space after the first `chunk_overlap` characters of the window (for example a very long "word" such as a URL); this guarantees every chunk moves forward.
+- The next chunk starts `chunk_overlap` characters before the previous one ended, moved forward to the next whole word, so the shared overlap is at most `chunk_overlap`.
+- No text is skipped, and chunks are never empty.
+- Empty pages produce no chunks (page numbers of other chunks are unaffected).
+- Output is deterministic: the same pages and settings always give the same chunks and IDs.
+- Invalid settings raise `ChunkingConfigError`: `chunk_size <= 0`, `chunk_overlap < 0`, or `chunk_overlap >= chunk_size`.
+
 ## Configuration (environment variables)
 
 | Variable | Default | Meaning |
@@ -132,6 +164,8 @@ Errors return `{"detail": {"error": "<code>", "message": "<human-readable text>"
 | `AI_SERVICE_HOST` | `127.0.0.1` | bind host |
 | `AI_SERVICE_PORT` | `8001` | bind port |
 | `AI_MAX_UPLOAD_MB` | `20` | maximum upload size in MB |
+| `AI_CHUNK_SIZE` | `1000` | maximum characters per chunk |
+| `AI_CHUNK_OVERLAP` | `150` | maximum characters shared between neighbouring chunks (must be < chunk size) |
 
 ## AI service: test
 

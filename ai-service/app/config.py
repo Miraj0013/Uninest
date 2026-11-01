@@ -11,3 +11,7 @@ PORT = int(os.getenv("AI_SERVICE_PORT", "8001"))
 # Uploads larger than this are rejected with HTTP 413.
 MAX_UPLOAD_MB = int(os.getenv("AI_MAX_UPLOAD_MB", "20"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+
+# Text chunking (in characters). Overlap must be smaller than the chunk size.
+CHUNK_SIZE = int(os.getenv("AI_CHUNK_SIZE", "1000"))
+CHUNK_OVERLAP = int(os.getenv("AI_CHUNK_OVERLAP", "150"))
