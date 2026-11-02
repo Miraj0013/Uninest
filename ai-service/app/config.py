@@ -22,3 +22,6 @@ EMBEDDING_MODEL_NAME = os.getenv("AI_EMBEDDING_MODEL", "sentence-transformers/al
 EMBEDDING_DIMENSION = int(os.getenv("AI_EMBEDDING_DIMENSION", "384"))  # must match the model
 EMBEDDING_BATCH_SIZE = int(os.getenv("AI_EMBEDDING_BATCH_SIZE", "32"))
 EMBEDDING_DEVICE = os.getenv("AI_EMBEDDING_DEVICE", "cpu")
+
+# Vector search: how many chunks to return when top_k isn't given.
+SEARCH_TOP_K = int(os.getenv("AI_SEARCH_TOP_K", "5"))

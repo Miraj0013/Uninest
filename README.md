@@ -22,7 +22,7 @@ React (Vite)  ──HTTP──▶  Laravel API  ──HTTP──▶  Python AI s
 ```
 Uninest/
 ├── ai-service/     Python FastAPI AI service (active)
-│   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/)
+│   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/, search/)
 │   └── tests/      pytest tests
 ├── backend/        Laravel API (not started)
 ├── frontend/       React app (not started)
@@ -39,7 +39,7 @@ Uninest/
 | 2. PDF upload + page-by-page text extraction | ✅ done, tested |
 | 3. Text chunking (page-aware, with overlap) | ✅ done, tested |
 | 4. Text embeddings (local MiniLM, CPU) | ✅ done, tested |
-| 5. FAISS vector index + retrieval | planned |
+| 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM answers + summaries | planned |
 | 7. LoRA fine-tuning on Colab | planned |
 | 8. Laravel API | planned |
@@ -61,7 +61,7 @@ uv sync
 
 `uv sync` creates `ai-service/.venv` and installs the exact versions from `uv.lock`.
 
-- **Size:** about 1.2 GB, mostly PyTorch (needed by Sentence Transformers).
+- **Size:** about 1.3 GB, mostly PyTorch (needed by Sentence Transformers). `faiss-cpu` adds ~63 MB.
 - **CPU-only PyTorch:** `pyproject.toml` tells uv to install `torch` from PyTorch's official CPU-only index (`download.pytorch.org/whl/cpu`). The default PyPI build adds 3–5 GB of NVIDIA/CUDA libraries this project doesn't use.
 - **Model:** the embedding model (`all-MiniLM-L6-v2`, ~90 MB) is **not** downloaded by `uv sync`. It is downloaded once to `~/.cache/huggingface` the first time it is loaded, and loaded from that cache without network access afterwards.
 
@@ -73,7 +73,7 @@ cd ai-service
 python3 -m venv .venv
 source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install fastapi "uvicorn[standard]" python-multipart "pymupdf>=1.28,<2" sentence-transformers numpy pytest httpx
+pip install fastapi "uvicorn[standard]" python-multipart "pymupdf>=1.28,<2" sentence-transformers numpy faiss-cpu pytest httpx
 ```
 Then drop the `uv run` prefix from the commands below.
 </details>
@@ -196,6 +196,49 @@ Performance measured on this laptop (CPU only):
 | Memory | ~720 MB peak for the process with the model loaded |
 | Token length | a 1,000-character chunk is ~120–190 tokens, below the model's 256-token limit (no truncation) |
 
+## AI service: vector search (FAISS)
+
+`app/search/vector_store.py` stores chunk embeddings in a local FAISS index and finds the chunks most similar to a query.
+It is a Python module (no HTTP endpoint yet). No external service or cloud database is used.
+
+```python
+from app.embeddings.embedder import embed_chunks, embed_texts
+from app.search.vector_store import VectorStore
+
+store = VectorStore.from_embeddings(embed_chunks(chunks))
+results = store.search(embed_texts(["How do plants make food?"])[0], top_k=3)
+for r in results:
+    print(r.rank, round(r.score, 3), r.chunk.page_number, r.chunk.text[:60])
+
+store.save("../data/indexes/lecture")          # index.faiss + metadata.json
+store = VectorStore.load("../data/indexes/lecture")
+```
+
+**How search works:** each chunk is a 384-number vector of length 1. For vectors of length 1, the dot product equals cosine similarity: 1.0 means the same meaning, around 0 means unrelated. FAISS `IndexFlatIP` computes the dot product between the question's vector and every stored vector, then returns the highest scores first. "Flat" means exact brute-force comparison: no approximation, and no training step.
+
+Real example (5-page PDF, real MiniLM model):
+
+| Question | Top result | Score | Runner-up score |
+|---|---|---|---|
+| When did the French Revolution start? | page 2: "The French Revolution began in 1789…" | 0.776 | 0.067 |
+| What happens to price if demand goes up? | page 4: "In economics, when demand rises…" | 0.778 | 0.097 |
+| How do plants turn sunlight into food? | page 1: "Photosynthesis takes place in chloroplasts…" | 0.629 | 0.302 |
+
+**How results map back to PDF chunks:** FAISS stores only numbers and numbers each vector 0, 1, 2… in the order added. The store keeps `chunks[i]` for FAISS ID `i`, so every hit comes back with its full `TextChunk` (`chunk_id`, `filename`, `page_number`, `chunk_index`, `text`). Each result is a `SearchResult(rank, score, chunk)`.
+
+Behavior:
+- **Validation** (`VectorStoreError`, a `ValueError`): vectors must be floating-point, shape `(n, 384)`, finite, and length 1 (±0.001). The query must be one such vector, shape `(384,)` or `(1, 384)`. `top_k` must be a whole number ≥ 1; it defaults to `AI_SEARCH_TOP_K` (5).
+- **Fewer results than `top_k`:** if the store holds fewer chunks, all of them are returned (no placeholders). An empty store returns `[]`.
+- **Chunk metadata** is checked on `add` with the same rules `load` uses: each item must be a `TextChunk` with string `chunk_id`/`filename`/`text` and integer `page_number`/`chunk_index`. So anything that can be added can also be saved and loaded again.
+- **Duplicate chunk IDs** raise `DuplicateChunkIdError`, within one batch or against chunks already stored. A failed `add` changes nothing.
+- **Saving** writes a directory with two files:
+  - `index.faiss`: FAISS's own binary format with the vectors.
+  - `metadata.json`: readable JSON with `format_version`, `embedding_model`, `dimension`, `count`, and the chunks in FAISS ID order. Pickle is not used.
+  Files are written under temporary names, then renamed, so an interrupted save can't leave a half-written index.
+- **Loading** checks everything before returning: both files exist, the JSON is valid, format version, same embedding model as `AI_EMBEDDING_MODEL` (vectors from different models can't be compared), index type, dimension, vector count = chunk count, field types, and unique IDs. A loaded store returns exactly the same results (same IDs and scores) as the original.
+
+Search speed on this laptop (exact search, one query, top 5): 1,000 chunks ≈ 0.2 ms, 10,000 ≈ 2 ms, 50,000 ≈ 21 ms. Memory is about 1.5 KB per chunk for vectors, plus the chunk text.
+
 ## Configuration (environment variables)
 
 | Variable | Default | Meaning |
@@ -209,6 +252,7 @@ Performance measured on this laptop (CPU only):
 | `AI_EMBEDDING_DIMENSION` | `384` | expected vector size; must match the model |
 | `AI_EMBEDDING_BATCH_SIZE` | `32` | chunks encoded per batch (lower it to save memory) |
 | `AI_EMBEDDING_DEVICE` | `cpu` | PyTorch device |
+| `AI_SEARCH_TOP_K` | `5` | number of chunks returned by search when `top_k` isn't given |
 
 ## AI service: test
 
