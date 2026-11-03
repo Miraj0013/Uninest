@@ -22,13 +22,16 @@ React (Vite)  ──HTTP──▶  Laravel API  ──HTTP──▶  Python AI s
 ```
 Uninest/
 ├── ai-service/     Python FastAPI AI service (active)
-│   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/, search/)
+│   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/, search/, rag/)
 │   └── tests/      pytest tests
 ├── backend/        Laravel API (not started)
 ├── frontend/       React app (not started)
 ├── notebooks/      Colab training notebooks (not started)
+├── docs/           llm-benchmark.md, api-integration.md (Laravel/React integration guide)
+├── scripts/        LLM benchmark + thermal guard, rag_mock_server.py (fake-AI server for development)
 ├── models/         local model files (git-ignored)
-└── data/           uploads and FAISS indexes (git-ignored)
+├── tools/          prebuilt llama.cpp binaries (git-ignored)
+└── data/           FAISS indexes per document (git-ignored)
 ```
 
 ## Status
@@ -40,11 +43,12 @@ Uninest/
 | 3. Text chunking (page-aware, with overlap) | ✅ done, tested |
 | 4. Text embeddings (local MiniLM, CPU) | ✅ done, tested |
 | 5. FAISS vector search (save/load) | ✅ done, tested |
-| 6. Local LLM answers + summaries | planned |
-| 7. LoRA fine-tuning on Colab | planned |
-| 8. Laravel API | planned |
-| 9. React UI | planned |
-| 10. Integration, evaluation, docs | planned |
+| 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
+| 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
+| 8. LoRA fine-tuning on Colab | planned |
+| 9. Laravel API | planned |
+| 10. React UI | planned |
+| 11. Integration, evaluation, docs | planned |
 
 ## Prerequisites
 
@@ -91,6 +95,17 @@ Then open:
 
 Stop the server with `Ctrl+C`.
 
+The first `/rag` request loads the MiniLM embedding model (downloaded once, ~90 MB). `/rag/ask` also needs the local LLM server (see "RAG endpoints" below).
+
+**Mock server for Laravel/React development** (same endpoints and errors, fake embeddings and a fake "echo" LLM, no model needed; answers are not real AI):
+
+```bash
+cd ai-service
+uv run python ../scripts/rag_mock_server.py --port 8011
+```
+
+Integration guide for Laravel and React: [`docs/api-integration.md`](docs/api-integration.md).
+
 ## AI service: API
 
 ### `GET /health`
@@ -132,9 +147,109 @@ Errors return `{"detail": {"error": "<code>", "message": "<human-readable text>"
 | 422 | `empty_pdf` | PDF has zero pages |
 | 422 | `no_extractable_text` | no page has text (blank or scanned/image-only; OCR not supported yet) |
 
+### RAG endpoints (`/rag`)
+
+The answers come from the local LLM (Qwen2.5-1.5B via llama.cpp `llama-server`), which runs as a **separate process**. FastAPI never starts it. Start it yourself (CPU only; see the thermal warning in `docs/llm-benchmark.md`):
+
+```bash
+# from the repo root
+LD_LIBRARY_PATH=tools/llama.cpp/b11960 tools/llama.cpp/b11960/llama-server \
+  -m models/qwen2.5-1.5b-instruct-q4_k_m.gguf -c 4096 -t 6 -np 1 --host 127.0.0.1 --port 8090
+```
+
+Indexing and searching don't need the LLM. Only `/rag/ask` calls it, and only when relevant passages are found.
+
+#### `POST /rag/documents/{document_id}`: index a PDF
+
+`document_id` is chosen by Laravel: 1–64 letters, digits, `_` or `-`. The upload checks are the same as `POST /documents/upload` (same codes and messages). Re-indexing replaces the old index; if it fails, the old index stays.
+
+```bash
+curl -F "file=@biology.pdf;type=application/pdf" http://127.0.0.1:8001/rag/documents/42
+```
+```json
+{
+  "document_id": "42",
+  "filename": "biology.pdf",
+  "total_pages": 3,
+  "pages_without_text": [3],
+  "chunk_count": 2,
+  "replaced_previous": false,
+  "warnings": ["No text found on page(s) 3. They may be scanned images; OCR is not supported yet."]
+}
+```
+
+#### `POST /rag/ask`: answer a question from indexed documents
+
+```bash
+curl -H "Content-Type: application/json" http://127.0.0.1:8001/rag/ask \
+  -d '{"document_ids": ["42"], "question": "What does meiosis produce in gametes?", "top_k": 2}'
+```
+Response (example produced with the test fake model, so scores are illustrative; `text` shortened):
+```json
+{
+  "question": "What does meiosis produce in gametes?",
+  "answer": "Meiosis produces four genetically different gametes [S1].",
+  "refused": false,
+  "refusal_reason": null,
+  "citations": [
+    {"label": "S1", "document_id": "42", "chunk_id": "42:biology.pdf#p2-c0", "filename": "biology.pdf",
+     "page_number": 2, "chunk_index": 0, "score": 0.333}
+  ],
+  "invalid_citations": [],
+  "retrieved": [
+    {"rank": 1, "score": 0.333, "document_id": "42", "chunk_id": "42:biology.pdf#p2-c0", "filename": "biology.pdf",
+     "page_number": 2, "chunk_index": 0, "text": "Meiosis produces four genetically differ…", "above_min_score": true, "label": "S1"},
+    {"rank": 2, "score": 0.0, "document_id": "42", "chunk_id": "42:biology.pdf#p1-c0", "filename": "biology.pdf",
+     "page_number": 1, "chunk_index": 0, "text": "Mitosis produces two identical daughter …", "above_min_score": false, "label": null}
+  ],
+  "llm_called": true,
+  "truncated": false,
+  "support_verified": false,
+  "citation_note": "Citations are checked as source references only: each one refers to a passage that was retrieved and shown to the model. They do not prove that the passage supports the statement.",
+  "raw_llm_text": "Meiosis produces four genetically different gametes [S1].",
+  "prompt_tokens": 0,
+  "completion_tokens": 7,
+  "llm_seconds": 0.0
+}
+```
+
+A **refusal is a normal 200 answer** with `"refused": true`, `"answer": "I don't know based on the provided documents."`, and a `refusal_reason`:
+
+| `refusal_reason` | Meaning | LLM called? |
+|---|---|---|
+| `no_relevant_sources` | no retrieved passage reached `AI_RAG_MIN_SCORE` | no |
+| `model_refused` | the model answered with the refusal sentence | yes |
+| `no_citations` | the answer had no `[S…]` markers | yes |
+| `only_invalid_citations` | every marker referred to a source that wasn't shown (listed in `invalid_citations`) | yes |
+
+Answers with both valid and invented markers are returned unchanged, with the invented labels in `invalid_citations`. `support_verified` is always `false`: citations prove which passage was referenced, not that it supports the statement.
+
+#### `/rag` errors
+
+All errors use `{"detail": {"error": "<code>", "message": "<text>"}}`. Messages never include stack traces, file paths or server addresses; details go to the server log only.
+
+| HTTP | `error` | When |
+|---|---|---|
+| 400 | `empty_file` | zero-byte upload (same as `/documents/upload`) |
+| 413 | `file_too_large` | upload larger than `AI_MAX_UPLOAD_MB` |
+| 415 | `unsupported_file_type` | not `.pdf`, wrong content type, or no PDF signature |
+| 422 | `corrupted_pdf`, `encrypted_pdf`, `empty_pdf`, `no_extractable_text` | PDF content can't be used |
+| 422 | `invalid_document_id` | ID not 1–64 of `A-Z a-z 0-9 _ -` |
+| 422 | `invalid_question` | empty question, or longer than `AI_RAG_MAX_QUESTION_CHARS` |
+| 422 | `invalid_request` | no document IDs, more than `AI_RAG_MAX_DOCUMENTS`, or `top_k` outside 1–`AI_RAG_MAX_TOP_K` |
+| 422 | *(FastAPI format)* | malformed JSON or wrong field types: FastAPI's standard `{"detail": [...]}` list, as for `/documents/upload` |
+| 404 | `document_not_indexed` | a requested document has no index |
+| 500 | `indexing_failed` | indexing failed after the upload checks; the previous index is unchanged |
+| 500 | `corrupt_index` | a saved index is damaged; re-index the document |
+| 500 | `search_failed` | an index can't be loaded or searched (for example a damaged FAISS file) |
+| 500 | `llm_config_error` | `AI_LLM_URL` is not a local `http` address |
+| 502 | `llm_bad_response` | llama-server returned an error or an unreadable reply |
+| 503 | `llm_unavailable` | llama-server isn't running or is still loading |
+| 504 | `llm_timeout` | no answer within `AI_LLM_TIMEOUT_S` |
+
 ## AI service: text chunking
 
-`app/documents/chunker.py` splits extracted pages into smaller chunks for retrieval. It is a Python module (no HTTP endpoint yet).
+`app/documents/chunker.py` splits extracted pages into smaller chunks for retrieval. It is used by `POST /rag/documents/{document_id}`.
 
 ```python
 from app.documents.pdf_extractor import extract_pdf_text
@@ -167,7 +282,7 @@ Rules:
 
 `app/embeddings/embedder.py` turns chunks into vectors with the local model
 [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) on the CPU.
-It is a Python module (no HTTP endpoint yet). No external API is called.
+It is used by the `/rag` endpoints. No external API is called.
 
 ```python
 from app.embeddings.embedder import embed_chunks
@@ -199,7 +314,7 @@ Performance measured on this laptop (CPU only):
 ## AI service: vector search (FAISS)
 
 `app/search/vector_store.py` stores chunk embeddings in a local FAISS index and finds the chunks most similar to a query.
-It is a Python module (no HTTP endpoint yet). No external service or cloud database is used.
+It is used by the `/rag` endpoints. No external service or cloud database is used.
 
 ```python
 from app.embeddings.embedder import embed_chunks, embed_texts
@@ -253,6 +368,28 @@ Search speed on this laptop (exact search, one query, top 5): 1,000 chunks ≈ 0
 | `AI_EMBEDDING_BATCH_SIZE` | `32` | chunks encoded per batch (lower it to save memory) |
 | `AI_EMBEDDING_DEVICE` | `cpu` | PyTorch device |
 | `AI_SEARCH_TOP_K` | `5` | number of chunks returned by search when `top_k` isn't given |
+| `AI_LLM_URL` | `http://127.0.0.1:8090` | local llama-server; must be `http` on this machine (other hosts are refused) |
+| `AI_LLM_TIMEOUT_S` | `180` | seconds to wait for an answer (CPU answers can take ~1 minute) |
+| `AI_LLM_MAX_TOKENS` | `256` | maximum answer length in tokens |
+| `AI_LLM_TEMPERATURE` | `0` | 0 = deterministic answers |
+| `AI_RAG_TOP_K` | `3` | chunks sent to the LLM per question |
+| `AI_RAG_MIN_SCORE` | `0.30` | minimum similarity for a chunk to count as evidence. **Initial experimental value**, to be tuned on real PDFs |
+| `AI_RAG_MAX_CONTEXT_CHARS` | `3000` | maximum characters of passages in one prompt (lowest-scoring chunks are dropped first) |
+| `AI_RAG_MAX_QUESTION_CHARS` | `1000` | maximum question length |
+| `AI_INDEX_DIR` | `<repo>/data/indexes` | where per-document indexes are saved (git-ignored) |
+| `AI_RAG_MAX_TOP_K` | `10` | largest `top_k` accepted by `/rag/ask` |
+| `AI_RAG_MAX_DOCUMENTS` | `20` | most document IDs per `/rag/ask` request |
+
+## AI service: RAG building blocks (Milestone 7, used by the `/rag` endpoints)
+
+- `app/rag/prompt.py`: `build_prompt(question, search_results)` creates the chat messages. Sources are labelled `[S1]`, `[S2]`… with file and page; the rules require answers only from the sources, citations by label, and the exact refusal sentence `I don't know based on the provided documents.` when the sources don't contain the answer. Retrieved PDF text is treated as **untrusted data**: it only appears inside delimited source blocks, and delimiter text inside it is neutralized. This reduces prompt injection but cannot fully prevent it.
+- `app/rag/llm_client.py`: `LlamaServerClient` calls the local llama-server (`POST /v1/chat/completions`) with the standard library, one request at a time, with clear errors (`llm_unavailable`, `llm_timeout`, `llm_bad_response`). `FakeLLM` returns scripted replies for tests.
+- `app/rag/indexing.py` (7b): `index_document(document_id, filename, pdf_bytes)` turns a PDF into a saved index at `data/indexes/<document_id>/` (`index.faiss`, `metadata.json`, `document.json`). Document IDs must be 1–64 letters, digits, `_` or `-`. Chunk IDs are prefixed with the document ID (`42:lecture.pdf#p3-c0`), so they are unique across documents. Re-indexing builds and checks the new index in a temporary folder and only then swaps it in; if anything fails, the previous index stays in place. `load_document_index(document_id)` loads and verifies it.
+- `app/rag/answering.py` (7c): `answer_question(document_ids, question, llm)` loads each document's index, embeds the question once, searches every document, merges results by score, and keeps only chunks scoring at least `AI_RAG_MIN_SCORE`. If none qualify it **refuses without calling the LLM**. Otherwise it builds the prompt, calls the given `llm` (any `LLMClient`), and checks the answer. Result: `RAGAnswer` with `answer`, `refused`, `refusal_reason`, `citations`, `invalid_citations` and `retrieved` (all with document ID, filename, page and chunk).
+  - Refusal reasons: `no_relevant_sources` (LLM not called), `model_refused`, `no_citations`, `only_invalid_citations`. An answer with some valid and some invented markers is kept, and the invented labels are reported.
+  - **Citations are source references, not proof.** `app/rag/citations.py` confirms that `[S1]` refers to a passage that was retrieved and shown to the model. It does not prove that passage supports the sentence, so `support_verified` is always `false`.
+  - LLM errors (unavailable, timeout, bad response) are raised, never turned into refusals.
+- Tests never call a real LLM: `tests/conftest.py` blocks the network call unless a test stubs it.
 
 ## AI service: test
 

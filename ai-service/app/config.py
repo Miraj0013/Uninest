@@ -1,6 +1,7 @@
 """Service settings, read from environment variables with safe defaults."""
 
 import os
+from pathlib import Path
 
 SERVICE_NAME = "uninest-ai"
 VERSION = "0.1.0"
@@ -25,3 +26,21 @@ EMBEDDING_DEVICE = os.getenv("AI_EMBEDDING_DEVICE", "cpu")
 
 # Vector search: how many chunks to return when top_k isn't given.
 SEARCH_TOP_K = int(os.getenv("AI_SEARCH_TOP_K", "5"))
+
+# Local LLM: llama.cpp `llama-server` started separately, reached only on this machine.
+LLM_URL = os.getenv("AI_LLM_URL", "http://127.0.0.1:8090")
+LLM_TIMEOUT_S = float(os.getenv("AI_LLM_TIMEOUT_S", "180"))  # CPU answers can take ~1 minute
+LLM_MAX_TOKENS = int(os.getenv("AI_LLM_MAX_TOKENS", "256"))
+LLM_TEMPERATURE = float(os.getenv("AI_LLM_TEMPERATURE", "0"))
+
+# RAG. RAG_MIN_SCORE is an initial experimental threshold (cosine similarity),
+# not a proven value; tune it on real lecture PDFs.
+RAG_TOP_K = int(os.getenv("AI_RAG_TOP_K", "3"))
+RAG_MIN_SCORE = float(os.getenv("AI_RAG_MIN_SCORE", "0.30"))
+RAG_MAX_CONTEXT_CHARS = int(os.getenv("AI_RAG_MAX_CONTEXT_CHARS", "3000"))
+RAG_MAX_QUESTION_CHARS = int(os.getenv("AI_RAG_MAX_QUESTION_CHARS", "1000"))
+RAG_MAX_TOP_K = int(os.getenv("AI_RAG_MAX_TOP_K", "10"))  # upper limit for top_k in /rag/ask
+RAG_MAX_DOCUMENTS = int(os.getenv("AI_RAG_MAX_DOCUMENTS", "20"))  # documents per /rag/ask request
+
+# One FAISS index per document is stored in INDEX_DIR/<document_id>/ (git-ignored data/ folder).
+INDEX_DIR = Path(os.getenv("AI_INDEX_DIR", str(Path(__file__).resolve().parents[2] / "data" / "indexes")))

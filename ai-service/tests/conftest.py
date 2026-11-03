@@ -1,6 +1,7 @@
 import pytest
 
 from app.embeddings import embedder
+from app.rag import llm_client
 
 
 @pytest.fixture(autouse=True)
@@ -19,3 +20,18 @@ def block_real_model_loading(request, monkeypatch):
         monkeypatch.setattr(embedder, "_load_model", refuse)
     yield
     embedder.clear_model_cache()
+
+
+@pytest.fixture(autouse=True)
+def block_real_llm_calls(request, monkeypatch):
+    """Make sure ordinary tests never send a request to a real LLM server.
+
+    Tests that check HTTP handling replace `llm_client._urlopen` with a stub
+    themselves. Tests marked `integration` keep the real network call.
+    """
+    if request.node.get_closest_marker("integration") is None:
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("Test tried to call the real LLM server; use FakeLLM or stub _urlopen.")
+
+        monkeypatch.setattr(llm_client, "_urlopen", refuse)
