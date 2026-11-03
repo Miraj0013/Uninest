@@ -24,7 +24,7 @@ Uninest/
 ├── ai-service/     Python FastAPI AI service (active)
 │   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/, search/, rag/)
 │   └── tests/      pytest tests
-├── backend/        Laravel 13 REST API (setup, Sanctum, /api/health; see backend/README.md)
+├── backend/        Laravel 13 REST API (auth, PDF documents; start with backend/serve.sh; see backend/README.md)
 ├── frontend/       React app (not started)
 ├── notebooks/      Colab training notebooks (not started)
 ├── docs/           llm-benchmark.md, api-integration.md (Laravel/React integration guide)
@@ -45,7 +45,7 @@ Uninest/
 | 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
 | 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
-| 8. Laravel REST API + AI-service integration | 🟡 8c done: Laravel 13 project, SQLite, Sanctum for the SPA, `GET /api/health` |
+| 8. Laravel REST API + AI-service integration | 🟡 8c–8d done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete); AI indexing next |
 | 9. React UI (separate Vite app in `frontend/`) | planned |
 | 10. LoRA fine-tuning on Colab | planned |
 | 11. Integration, evaluation, docs | planned |

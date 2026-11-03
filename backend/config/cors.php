@@ -27,7 +27,8 @@ return [
 
     'allowed_headers' => ['*'],
 
-    'exposed_headers' => [],
+    // Lets the SPA read the download filename (it runs on another port, i.e. another origin).
+    'exposed_headers' => ['Content-Disposition'],
 
     'max_age' => 0,
 
