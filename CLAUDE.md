@@ -41,6 +41,8 @@ React frontend → Laravel API → Python FastAPI AI service. One-month deadline
   - `tests/conftest.py` (autouse) makes `embedder._load_model` raise in every test not marked `integration`. Use a fake model (see `FakeModel` in `test_embedder.py`) or pass `model=`.
   - Real-model tests live in `test_embedder_integration.py`, marked `integration`, skipped unless `UNINEST_RUN_MODEL_TESTS=1`.
 - `backend/`, `frontend/`, `notebooks/`: not started yet.
+- Local LLM (Milestone 6, benchmark only, not integrated): `models/qwen2.5-1.5b-instruct-q4_k_m.gguf` + prebuilt llama.cpp CPU binary in `tools/llama.cpp/b11960/` (both git-ignored; run binaries with `LD_LIBRARY_PATH` set to that folder). Results and exact sources/checksums: `docs/llm-benchmark.md`. Benchmark script: `scripts/llm_benchmark.py` (stdlib only, llama-server on 127.0.0.1:8090; `--model`, `--threads`, `--json-out`). Thermal guard: `scripts/llm_thermal_guard.py` (start < 65 °C, abort at 95 °C or 15 s continuous throttling). **Never modify the guard**; verify its SHA-256 (listed in `docs/llm-benchmark.md`). `scripts/llm_guarded_0_5b.py` reuses `guarded_run` unchanged and records turbo/temperature/throttle before and after each phase. Results go to git-ignored `models/benchmark-results/`.
+- Provisional LLM: Qwen2.5-1.5B-Instruct Q4_K_M (only model with completed instruction tests). The 0.5B comparison was aborted by the guard every time; don't retry or bypass it.
 
 ## API conventions
 
@@ -78,4 +80,6 @@ uv add <pkg> / uv add --dev <pkg>                  # add dependency
 - **PyTorch comes from the CPU-only index** (`[tool.uv.index] pytorch-cpu` + `[tool.uv.sources] torch` in `pyproject.toml`). Keep it that way; PyPI torch adds 3–5 GB of CUDA libraries. `.venv` is ~1.3 GB.
 - The MiniLM model (~90 MB) is cached in `~/.cache/huggingface` (outside the repo) and loads offline after the first download. First load in a process takes ~11 s on this laptop (mostly the PyTorch import); embedding runs at ~20 chunks/s; ~720 MB RSS.
 - The agent sandbox sets `PYTHONDONTWRITEBYTECODE=1`, which makes torch imports recompile every time (~30 s loads). This doesn't apply in the user's own terminal; don't "optimize" for it.
+- LLM speed on this laptop (Qwen2.5-1.5B Q4_K_M, 6 threads): prompt ~50–70 tok/s, generation ~5–8 tok/s (drops when the CPU hits 90+ °C and throttles). RAM may be single-channel (unconfirmed). Keep RAG prompts short.
+- **Thermals:** under any sustained LLM load the CPU reaches 95 °C within 1–19 s (likely thermal paste). Real inference can't currently be validated locally; use mocked LLM tests. Turbo resets to on at boot and thermald may toggle it; record, don't change it. Never change fan, BIOS, power, turbo or driver settings without explicit approval.
 - pytest shows a `StarletteDeprecationWarning` about `httpx` in TestClient. It is harmless. Don't swap in `httpx2` until that package has been checked.

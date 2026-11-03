@@ -33,3 +33,6 @@ data/*
 .vscode/
 .idea/
 .DS_Store
+
+# Prebuilt third-party programs (e.g. llama.cpp binaries)
+tools/
