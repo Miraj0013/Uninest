@@ -24,7 +24,7 @@ Uninest/
 ├── ai-service/     Python FastAPI AI service (active)
 │   ├── app/        application code (main.py, config.py, api/, documents/, embeddings/, search/, rag/)
 │   └── tests/      pytest tests
-├── backend/        Laravel API (not started)
+├── backend/        Laravel 13 REST API (setup, Sanctum, /api/health; see backend/README.md)
 ├── frontend/       React app (not started)
 ├── notebooks/      Colab training notebooks (not started)
 ├── docs/           llm-benchmark.md, api-integration.md (Laravel/React integration guide)
@@ -45,16 +45,17 @@ Uninest/
 | 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
 | 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
-| 8. LoRA fine-tuning on Colab | planned |
-| 9. Laravel API | planned |
-| 10. React UI | planned |
+| 8. Laravel REST API + AI-service integration | 🟡 8c done: Laravel 13 project, SQLite, Sanctum for the SPA, `GET /api/health` |
+| 9. React UI (separate Vite app in `frontend/`) | planned |
+| 10. LoRA fine-tuning on Colab | planned |
 | 11. Integration, evaluation, docs | planned |
 
 ## Prerequisites
 
 - Python 3.12
 - [uv](https://docs.astral.sh/uv/) (Python package/environment manager). Check with `uv --version`.
-- Later milestones: PHP 8.2+ and Composer (Laravel), Node.js 20+ (React).
+- Backend: PHP 8.3 (`cli`, `mbstring`, `xml`, `curl`, `sqlite3`, `zip`, `bcmath`, `intl`) and Composer 2. Setup and commands: [`backend/README.md`](backend/README.md).
+- Frontend (later): Node.js 20+.
 
 ## AI service: install
 
