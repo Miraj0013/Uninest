@@ -7,7 +7,7 @@ use App\Models\User;
 use Illuminate\Auth\Access\Response;
 
 /**
- * Only the owner may see, download or delete a document.
+ * Only the owner may see, download, re-index or delete a document.
  * Everyone else gets 404 (not 403), so document IDs of other users can't be probed.
  */
 class DocumentPolicy
@@ -18,6 +18,11 @@ class DocumentPolicy
     }
 
     public function download(User $user, Document $document): Response
+    {
+        return $this->ownerOnly($user, $document);
+    }
+
+    public function reindex(User $user, Document $document): Response
     {
         return $this->ownerOnly($user, $document);
     }

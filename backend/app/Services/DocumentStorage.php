@@ -4,10 +4,14 @@ namespace App\Services;
 
 use App\Enums\DocumentStatus;
 use App\Exceptions\DocumentStorageException;
+use App\Exceptions\DuplicateDocumentException;
+use App\Jobs\DeleteDocumentIndex;
 use App\Models\Document;
 use App\Models\User;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -32,7 +36,12 @@ class DocumentStorage
     }
 
     /**
-     * Save the upload and create its row. If the row can't be created, the file is removed again.
+     * Save the upload and create its row (status "queued", ready for indexing).
+     * If the row can't be created, the file is removed again.
+     *
+     * Throws DuplicateDocumentException if the user already has this exact file.
+     * The quick check below only avoids storing a large file for nothing; the
+     * UNIQUE (user_id, sha256) constraint decides, even for simultaneous uploads.
      */
     public function store(User $user, UploadedFile $file, ?string $title = null): Document
     {
@@ -43,6 +52,8 @@ class DocumentStorage
         $sha256 = hash_file('sha256', $file->getRealPath());
         $size = $file->getSize();
         $mime = $file->getMimeType();
+
+        $this->throwIfDuplicate($user, $sha256);
 
         if ($this->disk()->putFileAs($directory, $file, $name) === false) {
             throw new DocumentStorageException('The file could not be saved.');
@@ -56,11 +67,23 @@ class DocumentStorage
                 'mime_type' => $mime,
                 'size_bytes' => $size,
                 'sha256' => $sha256,
-                'status' => DocumentStatus::Uploaded,
+                'ai_document_id' => (string) Str::uuid(),  // the AI service's document_id; never shown by the API
+                'status' => DocumentStatus::Queued,
             ]);
         } catch (Throwable $exception) {
             $this->disk()->delete($path);  // don't leave an orphaned file behind
+            if ($exception instanceof UniqueConstraintViolationException) {
+                $this->throwIfDuplicate($user, $sha256);  // lost the race against an identical upload
+            }
             throw $exception;
+        }
+    }
+
+    private function throwIfDuplicate(User $user, string $sha256): void
+    {
+        $existingId = $user->documents()->where('sha256', $sha256)->value('id');
+        if ($existingId !== null) {
+            throw new DuplicateDocumentException((int) $existingId);
         }
     }
 
@@ -97,6 +120,29 @@ class DocumentStorage
         if ($fileExisted && ! $disk->delete($trashPath)) {
             Log::error('Deleted document left a file in trash', ['document_id' => $document->id, 'trash_path' => $trashPath]);
         }
+
+        self::queueIndexDeletion([$document->ai_document_id]);
+    }
+
+    /**
+     * Remove the AI-service indexes of deleted documents, by their immutable UUIDs,
+     * once the surrounding database transaction (if any) has committed.
+     *
+     * @param  list<string|null>  $aiDocumentIds
+     */
+    public static function queueIndexDeletion(array $aiDocumentIds): void
+    {
+        $ids = array_values(array_filter($aiDocumentIds));
+        DB::afterCommit(function () use ($ids) {
+            foreach ($ids as $id) {
+                try {
+                    DeleteDocumentIndex::dispatch($id);
+                } catch (Throwable $exception) {
+                    // The row is already gone; the orphaned index is unreachable (no row points to it).
+                    Log::error('Could not queue AI index deletion', ['ai_document_id' => $id, 'exception' => $exception->getMessage()]);
+                }
+            }
+        });
     }
 
     /**

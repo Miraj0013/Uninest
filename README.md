@@ -45,7 +45,7 @@ Uninest/
 | 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
 | 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
-| 8. Laravel REST API + AI-service integration | 🟡 8c–8d done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete); AI indexing next |
+| 8. Laravel REST API + AI-service integration | 🟡 8c–8e done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion (`php artisan queue:work --timeout=330`); asking from Laravel (8f) next |
 | 9. React UI (separate Vite app in `frontend/`) | planned |
 | 10. LoRA fine-tuning on Colab | planned |
 | 11. Integration, evaluation, docs | planned |
@@ -89,6 +89,13 @@ Then drop the `uv run` prefix from the commands below.
 cd ai-service
 uv run uvicorn app.main:app --reload --port 8001
 ```
+
+**Run exactly one AI-service process.** Never add `--workers N` and never set `WEB_CONCURRENCY` above 1.
+The per-document locks that keep a delete and an index of the same document from racing only exist inside one
+process. At startup the service locks its index folder (`AI_INDEX_DIR/.service.lock`, an OS `flock` that is released
+automatically when the process ends, even after a crash), so a second worker or a second copy on the same folder
+fails with `SingleProcessError` and `Application startup failed`. With `--workers 2`, uvicorn then stops entirely.
+`--reload` is fine: it adds a file-watcher process, but only one process runs the app.
 
 Then open:
 - http://127.0.0.1:8001/health → `{"status":"ok","service":"uninest-ai","version":"0.1.0"}`

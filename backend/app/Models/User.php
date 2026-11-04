@@ -24,24 +24,30 @@ class User extends Authenticatable
     /** Stored PDF paths remembered between the "deleting" and "deleted" events. */
     protected array $documentPathsToDelete = [];
 
+    /** AI-service index IDs remembered between the "deleting" and "deleted" events. */
+    protected array $aiDocumentIdsToDelete = [];
+
     /**
      * The database removes a user's document rows by cascade, but not their PDF
-     * files. Remember the paths before the delete and remove the files only after
-     * the delete succeeded and is committed: if the delete fails, is cancelled, or
-     * an enclosing transaction rolls back, the files stay.
+     * files or AI-service indexes. Remember both before the delete and remove them
+     * only after the delete succeeded and is committed: if the delete fails, is
+     * cancelled, or an enclosing transaction rolls back, everything stays.
      */
     protected static function booted(): void
     {
         static::deleting(function (User $user) {
             $user->documentPathsToDelete = $user->documents()->pluck('stored_path')->all();
+            $user->aiDocumentIdsToDelete = $user->documents()->pluck('ai_document_id')->all();
         });
 
         static::deleted(function (User $user) {
             $paths = $user->documentPathsToDelete;
-            $user->documentPathsToDelete = [];
+            $aiDocumentIds = $user->aiDocumentIdsToDelete;
+            $user->documentPathsToDelete = $user->aiDocumentIdsToDelete = [];
 
             // Runs immediately when no transaction is open; otherwise only after COMMIT.
             DB::afterCommit(fn () => app(DocumentStorage::class)->deleteFiles($paths));
+            DocumentStorage::queueIndexDeletion($aiDocumentIds);  // also waits for COMMIT
         });
     }
 

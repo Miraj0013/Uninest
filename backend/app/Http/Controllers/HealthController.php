@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\AiServiceException;
+use App\Services\AiServiceClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -12,8 +14,9 @@ class HealthController extends Controller
     /**
      * GET /api/health: is the API up and can it reach its database?
      *
-     * Returns 200 when everything works, 503 when the database is unavailable.
-     * The AI service is not checked here yet (Milestone 8e).
+     * Returns 200 when the database works, 503 when it doesn't. The AI service
+     * is reported ("ok", "unavailable", "misconfigured") but doesn't change the
+     * status code: uploads and downloads still work while it is down.
      */
     public function __invoke(): JsonResponse
     {
@@ -25,12 +28,19 @@ class HealthController extends Controller
             $database = 'unavailable';
         }
 
+        try {
+            $aiService = app(AiServiceClient::class)->health() ? 'ok' : 'unavailable';
+        } catch (AiServiceException) {
+            $aiService = 'misconfigured';  // UNINEST_AI_URL is not a local http URL
+        }
+
         $healthy = $database === 'ok';
 
         return response()->json([
             'status' => $healthy ? 'ok' : 'error',
             'service' => 'uninest-backend',
             'database' => $database,
+            'ai_service' => $aiService,
         ], $healthy ? 200 : 503);
     }
 }

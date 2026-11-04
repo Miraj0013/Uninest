@@ -12,4 +12,11 @@ return [
 
     'documents_per_page' => 20,
 
+    /*
+    | A queued/indexing state that hasn't changed for this many seconds is treated
+    | as stuck (e.g. the worker died), and POST /reindex may start over. Must be
+    | longer than the job timeout (330 s) and its unique lock (400 s).
+    */
+    'stale_indexing_seconds' => 600,
+
 ];

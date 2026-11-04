@@ -11,6 +11,11 @@
 All existing modules are reused unchanged. Re-indexing is safe: the new index
 is built and checked in a temporary folder first and only then swapped in, so a
 failure at any step leaves the previous working index in place.
+
+Deleting retires a document ID for good: it is recorded in INDEX_DIR/.deleted/
+before the index is removed, and indexing or loading a recorded ID is refused.
+Laravel never reuses an ID (random UUIDs), so a late or retried index request
+can't bring a deleted document's index back, whatever order requests arrive in.
 """
 
 import json
@@ -33,6 +38,7 @@ from app.search.vector_store import VectorStore
 DOCUMENT_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DOCUMENT_INFO_FILENAME = "document.json"
 DOCUMENT_INFO_VERSION = 1
+DELETED_DIRNAME = ".deleted"  # registry of deleted IDs; can't collide with an ID (IDs have no dots)
 
 
 class IndexingError(Exception):
@@ -51,6 +57,12 @@ class DocumentNotIndexedError(IndexingError):
 
 class CorruptIndexError(IndexingError):
     code = "corrupt_index"
+
+
+class DocumentDeletedError(IndexingError):
+    """The ID was deleted earlier; it can never be indexed again."""
+
+    code = "document_deleted"
 
 
 @dataclass
@@ -109,8 +121,33 @@ def _recover_interrupted_swap(final_dir: Path) -> None:
         os.replace(backups[-1], final_dir)
 
 
+def _deleted_marker(final_dir: Path) -> Path:
+    return final_dir.parent / DELETED_DIRNAME / final_dir.name
+
+
+def _is_deleted(final_dir: Path) -> bool:
+    return _deleted_marker(final_dir).exists()
+
+
+def _mark_deleted(document_id: str, index_root: str | Path | None = None) -> None:
+    """Record that `document_id` was deleted (an empty file). Call with the document's lock held.
+
+    The file and its folder are flushed to disk (fsync) before the delete goes on,
+    so a power cut after DELETE answered can't make the service forget the ID.
+    """
+    marker = _deleted_marker(index_dir_for(document_id, index_root))
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch(exist_ok=True)
+    for path, flags in ((marker, os.O_RDONLY), (marker.parent, os.O_RDONLY | os.O_DIRECTORY)):
+        fd = os.open(path, flags)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def _remove_leftovers(final_dir: Path) -> None:
-    for pattern in (f".{final_dir.name}.tmp-*", f".{final_dir.name}.old-*"):
+    for pattern in (f".{final_dir.name}.tmp-*", f".{final_dir.name}.old-*", f".{final_dir.name}.deleting-*"):
         for path in final_dir.parent.glob(pattern):
             shutil.rmtree(path, ignore_errors=True)
 
@@ -119,14 +156,19 @@ def index_document(document_id: str, filename: str, pdf_bytes: bytes, model: Any
                    index_root: str | Path | None = None) -> IndexResult:
     """Build and save the index for one document, replacing any previous index atomically.
 
-    Raises InvalidDocumentIdError, the PDF extractor's PDFExtractionError subclasses,
-    ChunkingConfigError, EmbeddingError or VectorStoreError. In every failure case the
-    previous index (if any) is still there and still loads.
+    Raises InvalidDocumentIdError, DocumentDeletedError (the ID was deleted before),
+    the PDF extractor's PDFExtractionError subclasses, ChunkingConfigError,
+    EmbeddingError or VectorStoreError. In every failure case the previous index
+    (if any) is still there and still loads.
     """
     final_dir = index_dir_for(document_id, index_root)
     filename = _clean_filename(filename)
 
     with _document_lock(document_id):
+        # Checked only after the lock is held: a delete that finished while this
+        # request waited for the lock still wins.
+        if _is_deleted(final_dir):
+            raise DocumentDeletedError(f"Document {document_id!r} was deleted and can't be indexed again.")
         final_dir.parent.mkdir(parents=True, exist_ok=True)
         _recover_interrupted_swap(final_dir)
         _remove_leftovers(final_dir)
@@ -205,8 +247,37 @@ def load_document_index(document_id: str, index_root: str | Path | None = None) 
     """Load a document's saved index. Raises DocumentNotIndexedError if it was never indexed."""
     final_dir = index_dir_for(document_id, index_root)
     with _document_lock(document_id):
+        if _is_deleted(final_dir):  # e.g. a delete that failed halfway and is waiting for its retry
+            raise DocumentNotIndexedError(f"Document {document_id!r} has not been indexed.")
         if final_dir.parent.exists():
             _recover_interrupted_swap(final_dir)
         if not final_dir.is_dir():
             raise DocumentNotIndexedError(f"Document {document_id!r} has not been indexed.")
         return _check_index(final_dir, document_id)
+
+
+def delete_document_index(document_id: str, index_root: str | Path | None = None) -> None:
+    """Remove a document's saved index and retire its ID. Raises DocumentNotIndexedError if there was no index.
+
+    The ID is recorded as deleted first, even when nothing is indexed yet, so an
+    index request that arrives later (queued job, retry, slow upload) is refused.
+    If recording fails, nothing is changed and the caller can retry.
+
+    Takes the same per-document lock as indexing and loading, so a delete that
+    arrives while the document is being indexed waits for that run to finish and
+    then removes its result. The folder is first renamed in one step to a
+    `.<id>.deleting-*` name that load_document_index never reads, then removed;
+    if the process stops halfway, a retried delete cleans up the leftover.
+    """
+    final_dir = index_dir_for(document_id, index_root)
+    with _document_lock(document_id):
+        _mark_deleted(document_id, index_root)
+        _recover_interrupted_swap(final_dir)
+        if not final_dir.is_dir():
+            _remove_leftovers(final_dir)
+            raise DocumentNotIndexedError(f"Document {document_id!r} has not been indexed.")
+
+        deleting_dir = final_dir.parent / f".{document_id}.deleting-{uuid.uuid4().hex}"
+        os.replace(final_dir, deleting_dir)  # atomic: the index stops being loadable here
+        shutil.rmtree(deleting_dir, ignore_errors=True)
+        _remove_leftovers(final_dir)

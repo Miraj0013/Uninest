@@ -26,7 +26,20 @@ class DocumentFactory extends Factory
             'mime_type' => 'application/pdf',
             'size_bytes' => 1024,
             'sha256' => hash('sha256', Str::random(32)),
+            'ai_document_id' => fn () => (string) Str::uuid(),
             'status' => DocumentStatus::Uploaded,
         ];
+    }
+
+    /** An indexed document (as if IndexDocument had succeeded). */
+    public function ready(): static
+    {
+        return $this->state([
+            'status' => DocumentStatus::Ready,
+            'page_count' => 3,
+            'chunk_count' => 7,
+            'pages_without_text' => [],
+            'indexed_at' => now()->subDay(),
+        ]);
     }
 }

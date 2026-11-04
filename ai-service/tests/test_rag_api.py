@@ -340,7 +340,7 @@ def test_app_never_starts_a_process():
 def test_routes_are_published_in_openapi():
     paths = client.get("/openapi.json").json()["paths"]
 
-    assert set(paths["/rag/documents/{document_id}"]) == {"post"}
+    assert set(paths["/rag/documents/{document_id}"]) == {"post", "delete"}  # delete added in Milestone 8e
     assert set(paths["/rag/ask"]) == {"post"}
     assert "/documents/upload" in paths and "/health" in paths  # Milestone 1-2 endpoints still there
 
@@ -366,3 +366,57 @@ def test_busy_llm_is_reported_as_503(llm):
     response = ask()
 
     assert response.status_code == 503 and error(response)["error"] == "llm_unavailable"
+
+
+# --- DELETE /rag/documents/{document_id} (Milestone 8e) --------------------------------
+
+def test_delete_index_endpoint(tmp_path):
+    upload()
+
+    assert client.delete("/rag/documents/bio").status_code == 204
+    assert not (tmp_path / "bio").exists()
+    response = ask()
+    assert response.status_code == 404 and error(response)["error"] == "document_not_indexed"
+
+
+def test_delete_index_that_does_not_exist_is_404():
+    response = client.delete("/rag/documents/never-indexed")
+
+    assert response.status_code == 404 and error(response)["error"] == "document_not_indexed"
+
+
+@pytest.mark.parametrize("document_id", ["a.b", "bad id", "x" * 65])
+def test_delete_index_rejects_invalid_ids(document_id):
+    response = client.delete(f"/rag/documents/{document_id}")
+
+    assert response.status_code == 422 and error(response)["error"] == "invalid_document_id"
+
+
+def test_delete_index_disk_error_is_500_without_details(monkeypatch):
+    upload()
+
+    def broken(*args, **kwargs):
+        raise OSError("permission denied: /home/faysal/secret/indexes/bio")
+
+    monkeypatch.setattr(rag_api, "delete_document_index", broken)
+    response = client.delete("/rag/documents/bio")
+
+    assert response.status_code == 500 and error(response)["error"] == "delete_failed"
+    assert "/home" not in response.text
+
+
+def test_delete_index_is_published_in_openapi():
+    assert "delete" in client.get("/openapi.json").json()["paths"]["/rag/documents/{document_id}"]
+
+
+def test_index_after_delete_is_410_and_creates_nothing(tmp_path):
+    """8e race review: DELETE (even a 404 one) retires the ID, so a late POST can't recreate it."""
+    assert client.delete("/rag/documents/bio").status_code == 404  # nothing indexed yet
+
+    response = upload()
+
+    assert response.status_code == 410 and error(response)["error"] == "document_deleted"
+    assert not (tmp_path / "bio").exists()
+    assert client.delete("/rag/documents/bio").status_code == 404  # repeated deletes stay harmless
+    response = ask()
+    assert response.status_code == 404 and error(response)["error"] == "document_not_indexed"

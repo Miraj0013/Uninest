@@ -27,4 +27,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/documents/{document}', [DocumentController::class, 'show']);
     Route::get('/documents/{document}/file', [DocumentController::class, 'download']);
     Route::delete('/documents/{document}', [DocumentController::class, 'destroy']);
+    Route::post('/documents/{document}/reindex', [DocumentController::class, 'reindex']);
 });

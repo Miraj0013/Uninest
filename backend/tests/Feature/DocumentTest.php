@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\DocumentStorage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -15,14 +16,20 @@ class DocumentTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** A tiny but real PDF, so content-based MIME detection reports application/pdf. */
-    public static function pdfBytes(string $text = 'Hello'): string
+    /**
+     * A tiny but real PDF, so content-based MIME detection reports application/pdf.
+     * Without $text every call gives different bytes (16 random hex characters, so the
+     * size is always the same): the same user can't upload the same content twice.
+     */
+    public static function pdfBytes(?string $text = null): string
     {
+        $text ??= bin2hex(random_bytes(8));
+
         return "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
             ."2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n% {$text}\ntrailer << /Root 1 0 R >>\n%%EOF\n";
     }
 
-    public static function pdf(string $name = 'lecture.pdf', string $text = 'Hello'): UploadedFile
+    public static function pdf(string $name = 'lecture.pdf', ?string $text = null): UploadedFile
     {
         return UploadedFile::fake()->createWithContent($name, self::pdfBytes($text));
     }
@@ -31,6 +38,7 @@ class DocumentTest extends TestCase
     {
         parent::setUp();
         Storage::fake(DocumentStorage::DISK);
+        Queue::fake();  // indexing itself is tested in DocumentIndexingFlowTest / IndexDocumentJobTest
     }
 
     private function actingAsUser(?User $user = null): User
@@ -57,14 +65,15 @@ class DocumentTest extends TestCase
     {
         $user = $this->actingAsUser();
 
-        $response = $this->upload(self::pdf('Week 1 Lecture.pdf'), ['title' => 'Biology week 1']);
+        $response = $this->upload(self::pdf('Week 1 Lecture.pdf', 'Hello'), ['title' => 'Biology week 1']);
 
         $response->assertCreated()->assertJson(['data' => [
             'title' => 'Biology week 1',
             'original_name' => 'Week 1 Lecture.pdf',
             'mime_type' => 'application/pdf',
-            'size_bytes' => strlen(self::pdfBytes()),
-            'status' => 'uploaded',
+            'size_bytes' => strlen(self::pdfBytes('Hello')),
+            'status' => 'queued',
+            'reindex_state' => null,
             'page_count' => null,
             'chunk_count' => null,
             'indexed_at' => null,
@@ -74,8 +83,8 @@ class DocumentTest extends TestCase
         $this->assertMatchesRegularExpression("#^documents/{$user->id}/[0-9a-f-]{36}\\.pdf$#", $document->stored_path);
         $this->assertStringNotContainsString('Week', $document->stored_path);
         $this->disk()->assertExists($document->stored_path);
-        $this->assertSame(self::pdfBytes(), $this->disk()->get($document->stored_path));
-        $this->assertSame(hash('sha256', self::pdfBytes()), $document->sha256);
+        $this->assertSame(self::pdfBytes('Hello'), $this->disk()->get($document->stored_path));
+        $this->assertSame(hash('sha256', self::pdfBytes('Hello')), $document->sha256);
     }
 
     public function test_responses_never_expose_storage_path_or_hash(): void
@@ -204,14 +213,14 @@ class DocumentTest extends TestCase
     public function test_owner_can_view_and_download(): void
     {
         $this->actingAsUser();
-        $id = $this->upload(self::pdf('Notes Week 2.pdf'))->json('data.id');
+        $id = $this->upload(self::pdf('Notes Week 2.pdf', 'Hello'))->json('data.id');
 
         $this->getJson("/api/documents/{$id}")->assertOk()->assertJsonPath('data.original_name', 'Notes Week 2.pdf');
 
         $download = $this->get("/api/documents/{$id}/file");
         $download->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertDownload('Notes Week 2.pdf');
         $download->assertHeader('X-Content-Type-Options', 'nosniff');
-        $this->assertSame(self::pdfBytes(), $download->streamedContent());
+        $this->assertSame(self::pdfBytes('Hello'), $download->streamedContent());
     }
 
     public function test_download_of_missing_file_is_a_clean_404(): void
@@ -356,13 +365,13 @@ class DocumentTest extends TestCase
         $this->actingAsUser();
 
         foreach (['Größe – Übung 1.pdf', '100% "final" notes.pdf', 'রসায়ন.pdf'] as $name) {
-            $id = $this->upload(self::pdf($name))->assertCreated()->json('data.id');
+            $id = $this->upload(self::pdf($name, md5($name)))->assertCreated()->json('data.id');
 
             $response = $this->get("/api/documents/{$id}/file");
 
             $response->assertOk();
             $this->assertStringContainsString("filename*=utf-8''".rawurlencode($name), $response->headers->get('Content-Disposition'));
-            $this->assertSame(self::pdfBytes(), $response->streamedContent());
+            $this->assertSame(self::pdfBytes(md5($name)), $response->streamedContent());
         }
     }
 }

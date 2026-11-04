@@ -25,11 +25,20 @@ cd ai-service && uv run uvicorn app.main:app --port 8001
 cd ai-service && uv run python ../scripts/rag_mock_server.py --port 8011
 ```
 
+**Run exactly one AI-service process.** Never add `--workers N` and never set `WEB_CONCURRENCY` above 1.
+The per-document locks that keep a delete and an index of the same document from racing only exist inside one
+process. At startup the service locks its index folder (`AI_INDEX_DIR/.service.lock`, an OS `flock` that is released
+automatically when the process ends, even after a crash), so a second worker or a second copy on the same folder
+fails with `SingleProcessError` and `Application startup failed`. With `--workers 2`, uvicorn then stops entirely.
+`--reload` is fine: it adds a file-watcher process, but only one process runs the app. The mock server always runs as one process.
+
 The mock server is for wiring up Laravel and React. Its answers are **not real AI**: it quotes the first sentence of the best-matching passage and cites it as `[S1]`. All request checks, errors, indexing and citation metadata behave exactly as in the real service.
 
 ## 3. Document IDs
 
-- Allowed: 1–64 characters, only `A–Z a–z 0–9 _ -` (for example the Laravel primary key `42`, or `course7_lecture3`).
+- Allowed: 1–64 characters, only `A–Z a–z 0–9 _ -` (for example `42`, `course7_lecture3`, or a UUID).
+- UniNest's Laravel backend uses each document's random `ai_document_id` UUID (never the database primary key, which
+  could be reused after a database reset, and never shown to the browser). The examples below use `42` for brevity.
 - In `/rag/ask` they may be sent as JSON strings (`"42"`) or whole numbers (`42`). Responses always return strings.
 - Anything else (dots, slashes, spaces, `true`, `4.2`) is rejected with 422.
 
@@ -67,7 +76,29 @@ curl -F "file=@biology.pdf;type=application/pdf" http://127.0.0.1:8001/rag/docum
 
 Upload rules are the same as `POST /documents/upload`: `.pdf` file, PDF content type (or generic), at most `AI_MAX_UPLOAD_MB` (20 MB), real PDF signature.
 
-### 4.2 `POST /rag/ask`: ask a question
+### 4.2 `DELETE /rag/documents/{document_id}`: remove an index
+
+Call it after the document was deleted in Laravel. It is safe to repeat.
+
+**Deleting retires the ID for good**, even when nothing was indexed yet (the `404` case): it is recorded in
+`AI_INDEX_DIR/.deleted/` before anything is removed, and any later `POST /rag/documents/{id}` for it answers
+`410 document_deleted` without creating an index. So a queued, retried or slow index request can never bring back a
+deleted document's index, in whatever order the requests arrive. Use a new ID (Laravel uses fresh UUIDs) for new uploads.
+
+```bash
+curl -X DELETE http://127.0.0.1:8001/rag/documents/42
+```
+
+- `204 No Content`: the index was removed. From that moment `/rag/ask` answers `404 document_not_indexed` for this ID.
+- `404 document_not_indexed`: there was nothing to remove. Treat it as success.
+- `422 invalid_document_id`: bad ID format (bug in the caller).
+- `500 delete_failed`: the folder could not be removed; retry later.
+
+If the same document is being indexed right now, the delete **waits** for that indexing to finish and then removes the
+result, so an index can't reappear after a delete. The folder is first renamed atomically (the index stops being
+loadable at once) and then removed; leftovers of an interrupted delete are cleaned up on the next index/load/delete.
+
+### 4.3 `POST /rag/ask`: ask a question
 
 ```bash
 curl -H "Content-Type: application/json" http://127.0.0.1:8001/rag/ask \
@@ -116,7 +147,7 @@ Request:
 | Field | How to use it |
 |---|---|
 | `answer` | text to show. Contains markers like `[S1]`; replace them with links using `citations` |
-| `refused` / `refusal_reason` | see 4.3 |
+| `refused` / `refusal_reason` | see 4.4 |
 | `citations` | one entry per valid marker: show as "biology.pdf, page 2". `document_id` tells Laravel which stored PDF to open |
 | `invalid_citations` | markers the model invented (for example `["S7"]`). Don't link them; optionally strip them from the displayed text |
 | `retrieved` | all passages found, best first, including ones below the relevance threshold (`above_min_score: false`). Useful for a "sources" panel or debugging; `label` is set only if the model saw the passage |
@@ -124,7 +155,7 @@ Request:
 | `support_verified` | **always `false`**. A citation proves which passage was referenced, not that it supports the sentence. Show citations as "sources", not as verified facts |
 | `raw_llm_text`, token counts, `llm_seconds` | for logging and monitoring, not for display |
 
-### 4.3 Refusals are normal answers (HTTP 200)
+### 4.4 Refusals are normal answers (HTTP 200)
 
 When the documents don't support an answer, the response is `200` with `"refused": true` and
 `"answer": "I don't know based on the provided documents."`. `citations` is empty.
@@ -159,6 +190,8 @@ Malformed JSON or wrong field types return FastAPI's standard format: `{"detail"
 | 422 | *(list format)* | malformed body | bug in Laravel: log it | no |
 | 404 | `document_not_indexed` | the document was never indexed (or indexing failed the first time) | re-run indexing for that document, or tell the user it is still processing | after re-indexing |
 | 500 | `indexing_failed` | server-side failure while indexing; previous index unchanged | "Indexing failed, please try again later." Alert the admins | once, later |
+| 500 | `delete_failed` | the index folder could not be removed (`DELETE`); the ID is already retired if this happened after recording it | retry the delete later | yes, with backoff |
+| 410 | `document_deleted` | `POST` for an ID that was deleted before | the document is gone: drop the job; never retry | no |
 | 500 | `corrupt_index` / `search_failed` | saved index damaged | re-index the document; alert admins if it repeats | after re-indexing |
 | 500 | `llm_config_error` | `AI_LLM_URL` misconfigured | alert admins | no |
 | 502 | `llm_bad_response` | the LLM returned something unreadable | "The assistant had a problem, please try again." | yes, once |
@@ -169,26 +202,31 @@ Malformed JSON or wrong field types return FastAPI's standard format: `{"detail"
 
 These figures are from the project laptop (CPU only). Treat them as rough.
 
-- **Indexing:** the first request after the service starts loads the embedding model (~10–40 s). After that it takes about 3 s per 20 pages. **Laravel HTTP timeout ≥ 120 s**, ideally in a queued job.
+- **Indexing:** the first request after the service starts loads the embedding model (~10–40 s). After that it takes about 3 s per 20 pages. UniNest's Laravel uses a queued job with an HTTP timeout of 300 s (`UNINEST_AI_INDEX_TIMEOUT`), job timeout 330 s, queue `retry_after` 400 s; run the worker as `php artisan queue:work --timeout=330`.
+- **Deleting** an index can wait for a running index of the same document, so give it the same timeout as indexing.
 - **Asking:** the LLM answers in roughly 40–60 s on this CPU. llama-server handles **one question at a time**; others wait up to `AI_LLM_TIMEOUT_S` for their turn, then get `503`. **Laravel HTTP timeout ≥ 400 s** (wait + answer), or better: run asks as a queued job and let React poll or use a websocket, showing a "thinking…" state.
 - `no_relevant_sources` refusals are fast (no LLM call).
 - The service doesn't stream answers yet.
 
-## 7. Recommended Laravel flow
+## 7. Laravel flow (implemented in Milestone 8e, see `backend/README.md`)
 
-1. User uploads a PDF, and Laravel stores it and creates the document row (`status = processing`).
-2. Laravel job sends `POST /rag/documents/{id}`:
-   - on 200, set `status = ready` and store `chunk_count` and `warnings`;
-   - on 4xx, set `status = failed` and show `message`;
-   - on 5xx, retry the job later.
-3. User asks a question: Laravel checks permissions for the selected documents, then a job sends `POST /rag/ask` and returns the result to React.
-4. React shows `answer` with its `[S…]` markers turned into source links (`filename`, `page_number`), or the refusal text.
-5. On re-upload, repeat step 2 with the same ID. The old index keeps working until the new one is ready.
+1. User uploads a PDF; Laravel stores it, creates the row (`status = queued`, random `ai_document_id`) and, after commit, queues `IndexDocument`.
+2. The job (`status = indexing`) sends `POST /rag/documents/{ai_document_id}`:
+   - on 200, `status = ready`, stores `page_count`, `chunk_count`, `pages_without_text`;
+   - on 4xx (unusable PDF, bad ID), `status = failed` with the AI `error`/`message`, no retry;
+   - on 5xx, connection errors and timeouts, the error is shown and the job retries (30 s, 120 s; 3 attempts), then fails.
+   A ready document that is re-indexed stays `ready` (with `reindex_state`), and a failed re-index keeps it `ready`.
+3. User deletes the document: after the row is deleted, `DeleteDocumentIndex` sends `DELETE /rag/documents/{ai_document_id}` (404 = done; retried up to 5 times).
+4. *(Milestone 8f)* User asks a question: Laravel checks permissions for the selected documents, then sends `POST /rag/ask` and returns the result to React.
+5. React shows `answer` with its `[S…]` markers turned into source links (`filename`, `page_number`), or the refusal text.
 
 ## 8. Known limitations
 
 - Real-LLM answers have not been verified on this laptop yet: the CPU overheats under LLM load (see `docs/llm-benchmark.md`). All API behavior was verified with fake embeddings and a fake LLM.
 - `AI_RAG_MIN_SCORE` (0.30) is an experimental starting value and must be tuned on real lecture PDFs with the real embedding model.
-- No delete-index endpoint yet. No streaming. No authentication (localhost-only by design).
+- No streaming. No authentication (localhost-only by design; Laravel refuses non-local AI URLs).
+- Single process only (see section 2). Scaling out would need a cross-process lock per document first.
+- Deleted IDs are kept in `AI_INDEX_DIR/.deleted/` (one empty file each, never cleaned up). Removing that folder, or
+  moving to an empty `AI_INDEX_DIR`, forgets them, so late index requests for deleted documents would succeed again.
 - Scanned PDFs need OCR, which is not implemented.
 - A PDF can contain text designed to manipulate the model (prompt injection). The prompt treats passages as untrusted data and answers are citation-checked, but this cannot be fully prevented.

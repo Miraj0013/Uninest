@@ -11,7 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from app import config
@@ -22,8 +22,10 @@ from app.embeddings.embedder import EmbeddingError
 from app.rag.answering import AnswerError, RAGAnswer, answer_question
 from app.rag.indexing import (
     CorruptIndexError,
+    DocumentDeletedError,
     DocumentNotIndexedError,
     InvalidDocumentIdError,
+    delete_document_index,
     index_document,
     validate_document_id,
 )
@@ -131,6 +133,8 @@ async def index_document_endpoint(
     filename, data = await _read_pdf_upload(file)
     try:
         result = await run_in_threadpool(index_document, document_id, filename, data, model, index_root)
+    except DocumentDeletedError as exc:
+        raise _error(410, exc.code, "This document was deleted and can't be indexed again.") from exc
     except PDFExtractionError as exc:
         raise _error(422, exc.code, str(exc)) from exc
     except (EmbeddingError, ChunkingConfigError, VectorStoreError, CorruptIndexError, OSError) as exc:
@@ -146,6 +150,22 @@ async def index_document_endpoint(
         pages_without_text=result.pages_without_text, chunk_count=result.chunk_count,
         replaced_previous=result.replaced_previous, warnings=warnings,
     )
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_document_endpoint(
+    document_id: str,
+    index_root: Path | None = Depends(get_index_root),
+) -> Response:
+    """Remove a document's index. Waits for an indexing run of the same document to finish first."""
+    document_id = _validate_document_id(document_id)
+    try:
+        await run_in_threadpool(delete_document_index, document_id, index_root)
+    except DocumentNotIndexedError as exc:
+        raise _error(404, exc.code, str(exc)) from exc
+    except OSError as exc:
+        raise _internal("delete_failed", "The document index could not be deleted. Retry later.", exc) from exc
+    return Response(status_code=204)
 
 
 @router.post("/ask", response_model=AskResponse)

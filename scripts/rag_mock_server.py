@@ -25,6 +25,7 @@ sys.path.insert(0, str(AI_SERVICE))
 
 import uvicorn  # noqa: E402
 
+from app import config  # noqa: E402
 from app.api import rag as rag_api  # noqa: E402
 from app.main import app  # noqa: E402
 from app.rag.llm_client import LLMReply  # noqa: E402
@@ -69,6 +70,7 @@ def main():
     model = BagOfWordsModel()
     app.dependency_overrides[rag_api.get_embedding_model] = lambda: model
     app.dependency_overrides[rag_api.get_index_root] = lambda: index_dir
+    config.INDEX_DIR = index_dir  # the single-process lock (app/single_process.py) guards this folder
     if not args.real_llm:
         llm = EchoLLM()
         app.dependency_overrides[rag_api.get_llm_client] = lambda: llm

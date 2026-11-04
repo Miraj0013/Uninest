@@ -9,6 +9,7 @@ use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use RuntimeException;
@@ -27,6 +28,7 @@ class DocumentFailureTest extends TestCase
     {
         parent::setUp();
         Storage::fake(DocumentStorage::DISK);
+        Queue::fake();
         $this->user = User::factory()->create();
         Sanctum::actingAs($this->user);
     }
@@ -84,7 +86,7 @@ class DocumentFailureTest extends TestCase
         $this->assertDatabaseHas('documents', ['id' => $document->id]);
         $this->disk()->assertExists($document->stored_path);  // moved back from trash
         $this->assertSame([$document->stored_path], $this->disk()->allFiles());
-        $this->assertSame(DocumentTest::pdfBytes(), $this->disk()->get($document->stored_path));
+        $this->assertSame($document->sha256, hash('sha256', $this->disk()->get($document->stored_path)));
     }
 
     public function test_file_that_cannot_be_moved_keeps_row_and_file(): void
