@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Exceptions\AiServiceException;
 use App\Services\AiServiceClient;
+use App\Services\AnswerTranslator;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -63,6 +64,49 @@ class AiServiceIntegrationTest extends TestCase
             $this->assertSame(422, $exception->status);
         } finally {
             unlink($pdf);
+        }
+    }
+
+    public function test_ask_through_the_real_rag_endpoint_and_translate_the_answer(): void
+    {
+        $client = new AiServiceClient;
+        $aiId = (string) Str::uuid();
+        $pdf = tempnam(sys_get_temp_dir(), 'pdf');
+        file_put_contents($pdf, self::textPdf('Mitosis produces two identical daughter cells.'));
+
+        try {
+            $client->indexDocument($aiId, $pdf, 'biology.pdf');
+
+            $answer = (new AnswerTranslator)->translate(
+                $client->ask([$aiId], 'How many identical cells does mitosis produce?'), [$aiId => 42]);  // shares words with the PDF (bag-of-words mock)
+            $refusal = (new AnswerTranslator)->translate(
+                $client->ask([$aiId], 'Explain the French revolution taxes'), [$aiId => 42]);
+        } finally {
+            unlink($pdf);
+            $client->deleteIndex($aiId);
+        }
+
+        // The mock's echo LLM quotes the best passage and cites it as [S1] (not real AI).
+        $this->assertFalse($answer['refused']);
+        $this->assertSame(['S1'], $answer['cited_labels']);
+        $this->assertSame([42, 1], [$answer['sources'][0]['document_id'], $answer['sources'][0]['page_number']]);
+        $this->assertStringNotContainsString($aiId, json_encode($answer));
+
+        $this->assertTrue($refusal['refused']);
+        $this->assertSame('no_relevant_sources', $refusal['refusal_reason']);
+    }
+
+    public function test_asking_about_a_deleted_document_is_refused_by_the_ai_service(): void
+    {
+        $client = new AiServiceClient;
+        $aiId = (string) Str::uuid();
+        $client->deleteIndex($aiId);  // retired before it was ever indexed
+
+        try {
+            $client->ask([$aiId], 'Anything?');
+            $this->fail('Expected document_not_indexed');
+        } catch (AiServiceException $exception) {
+            $this->assertSame([404, 'document_not_indexed'], [$exception->status, $exception->aiCode]);
         }
     }
 

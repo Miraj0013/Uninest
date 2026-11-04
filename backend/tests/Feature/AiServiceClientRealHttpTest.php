@@ -30,7 +30,7 @@ class AiServiceClientRealHttpTest extends TestCase
             $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
             if ($path === '/health') { header('Content-Type: application/json'); echo '{"status":"ok"}'; return; }
             if ($path === '/landed') { touch(__DIR__.'/followed-redirect'); echo 'you should never see this'; return; }
-            if (str_starts_with($path, '/rag/documents/')) {
+            if (str_starts_with($path, '/rag/documents/') || $path === '/rag/ask') {
                 // Pretend to be a hijacked service that tries to bounce the PDF somewhere else.
                 header('Location: http://'.$_SERVER['HTTP_HOST'].'/landed', true, 307); return;
             }
@@ -76,6 +76,18 @@ class AiServiceClientRealHttpTest extends TestCase
             $this->assertSame(['ai_bad_response', 307], [$exception->errorCode, $exception->status]);
         } finally {
             unlink($pdf);
+        }
+
+        $this->assertFileDoesNotExist(self::$dir.'/followed-redirect');
+    }
+
+    public function test_a_redirected_question_is_never_followed(): void
+    {
+        try {
+            (new AiServiceClient)->ask(['0f8b2f7e-1d2c-4c5e-9a0b-6d7e8f9a0b1c'], 'Where does this go?');
+            $this->fail('A redirect must not be treated as an answer');
+        } catch (AiServiceException $exception) {
+            $this->assertSame(['ai_bad_response', 307], [$exception->errorCode, $exception->status]);
         }
 
         $this->assertFileDoesNotExist(self::$dir.'/followed-redirect');

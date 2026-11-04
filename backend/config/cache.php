@@ -15,7 +15,10 @@ return [
     |
     */
 
-    'default' => env('CACHE_STORE', 'database'),
+    // "file", not "database": a SQLite transaction that reads and then writes (the database
+    // cache's counters, used by rate limits) fails at once with "database is locked" while a
+    // web request or queue worker is writing. File locks (flock) are atomic across processes.
+    'default' => env('CACHE_STORE', 'file'),
 
     /*
     |--------------------------------------------------------------------------

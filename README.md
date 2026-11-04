@@ -45,7 +45,7 @@ Uninest/
 | 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
 | 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
-| 8. Laravel REST API + AI-service integration | 🟡 8c–8e done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion (`php artisan queue:work --timeout=330`); asking from Laravel (8f) next |
+| 8. Laravel REST API + AI-service integration | 🟡 8c–8f done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion, queued questions with citations and history (`php artisan queue:work --queue=default,questions --timeout=330`) |
 | 9. React UI (separate Vite app in `frontend/`) | planned |
 | 10. LoRA fine-tuning on Colab | planned |
 | 11. Integration, evaluation, docs | planned |

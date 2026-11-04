@@ -33,7 +33,7 @@ use Throwable;
  * case the first delete ran before the AI service created the index.
  *
  * Timeouts: HTTP 300 s (UNINEST_AI_INDEX_TIMEOUT) < job 330 s < queue retry_after 400 s.
- * Run the worker with: php artisan queue:work --timeout=330
+ * Run the worker with: php artisan queue:work --queue=default,questions --timeout=330
  */
 class IndexDocument implements ShouldQueue, ShouldBeUnique
 {

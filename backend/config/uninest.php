@@ -19,4 +19,16 @@ return [
     */
     'stale_indexing_seconds' => 600,
 
+    /*
+    | Questions (Milestone 8f). The limits match the AI service
+    | (AI_RAG_MAX_DOCUMENTS, AI_RAG_MAX_QUESTION_CHARS, AI_RAG_MAX_TOP_K).
+    */
+    'max_documents_per_question' => 20,
+    'max_question_chars' => 1000,
+    'max_top_k' => 10,
+    'questions_per_page' => 20,
+    'questions_per_minute' => 10,         // per user (rate limit)
+    'max_pending_questions' => 2,         // queued or answering, per user
+    'pending_lock_wait_seconds' => 3,     // how long POST /api/questions waits for the per-user lock
+
 ];

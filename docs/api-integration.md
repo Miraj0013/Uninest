@@ -204,11 +204,11 @@ These figures are from the project laptop (CPU only). Treat them as rough.
 
 - **Indexing:** the first request after the service starts loads the embedding model (~10–40 s). After that it takes about 3 s per 20 pages. UniNest's Laravel uses a queued job with an HTTP timeout of 300 s (`UNINEST_AI_INDEX_TIMEOUT`), job timeout 330 s, queue `retry_after` 400 s; run the worker as `php artisan queue:work --timeout=330`.
 - **Deleting** an index can wait for a running index of the same document, so give it the same timeout as indexing.
-- **Asking:** the LLM answers in roughly 40–60 s on this CPU. llama-server handles **one question at a time**; others wait up to `AI_LLM_TIMEOUT_S` for their turn, then get `503`. **Laravel HTTP timeout ≥ 400 s** (wait + answer), or better: run asks as a queued job and let React poll or use a websocket, showing a "thinking…" state.
+- **Asking:** the LLM answers in roughly 40–60 s on this CPU. llama-server handles **one question at a time**; others wait up to `AI_LLM_TIMEOUT_S` for their turn, then get `503`. Worst case is about 2 × `AI_LLM_TIMEOUT_S` (wait + answer). UniNest's Laravel asks from a queued job with a 300 s HTTP timeout (`UNINEST_AI_ASK_TIMEOUT`), so run the AI service with `AI_LLM_TIMEOUT_S=120` (worst case ≈ 240 s); React polls the question.
 - `no_relevant_sources` refusals are fast (no LLM call).
 - The service doesn't stream answers yet.
 
-## 7. Laravel flow (implemented in Milestone 8e, see `backend/README.md`)
+## 7. Laravel flow (Milestones 8e and 8f, see `backend/README.md`)
 
 1. User uploads a PDF; Laravel stores it, creates the row (`status = queued`, random `ai_document_id`) and, after commit, queues `IndexDocument`.
 2. The job (`status = indexing`) sends `POST /rag/documents/{ai_document_id}`:
@@ -217,8 +217,8 @@ These figures are from the project laptop (CPU only). Treat them as rough.
    - on 5xx, connection errors and timeouts, the error is shown and the job retries (30 s, 120 s; 3 attempts), then fails.
    A ready document that is re-indexed stays `ready` (with `reindex_state`), and a failed re-index keeps it `ready`.
 3. User deletes the document: after the row is deleted, `DeleteDocumentIndex` sends `DELETE /rag/documents/{ai_document_id}` (404 = done; retried up to 5 times).
-4. *(Milestone 8f)* User asks a question: Laravel checks permissions for the selected documents, then sends `POST /rag/ask` and returns the result to React.
-5. React shows `answer` with its `[S…]` markers turned into source links (`filename`, `page_number`), or the refusal text.
+4. User asks a question (`POST /api/questions`, `202`): Laravel checks that every selected document belongs to the user and is ready, then the `AskQuestion` job sends `POST /rag/ask` with their `ai_document_id`s. The answer is validated (every passage and citation must belong to the documents sent) and translated back to Laravel IDs; `chunk_id`, UUIDs and `raw_llm_text` are never stored or shown. AI errors become Laravel error codes with Laravel's own messages.
+5. React polls `GET /api/questions/{id}` and shows `answer` with its `[S…]` markers turned into source links (`original_name`, `page_number`), or the refusal text.
 
 ## 8. Known limitations
 

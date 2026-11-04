@@ -6,8 +6,8 @@ The REST API between the React SPA (`../frontend`, not started yet) and the UniN
 React SPA (localhost:5173) ──▶ Laravel API (localhost:8000) ──▶ AI service (127.0.0.1:8001, or mock on :8011)
 ```
 
-Status: **Milestone 8e**: accounts (Sanctum cookies), private PDF document management, and indexing of every
-uploaded PDF in the AI service through a queue worker. Asking questions from Laravel comes in 8f.
+Status: **Milestone 8f**: accounts (Sanctum cookies), private PDF document management, indexing of every
+uploaded PDF in the AI service, and questions about your own indexed documents, all through a queue worker.
 
 ## Requirements
 
@@ -45,25 +45,30 @@ curl http://localhost:8000/api/health
 
 ### Also run the queue worker and the AI service
 
-Indexing runs in the background, so three processes are needed (each in its own terminal):
+Indexing and answering run in the background, so three processes are needed (each in its own terminal):
 
 ```bash
-# 1. AI service: the mock (fake embeddings, no LLM, port 8011) ...
+# 1. AI service: the mock (fake embeddings, fake echo LLM, port 8011) ...
 cd ai-service && uv run python ../scripts/rag_mock_server.py
-#    ... or the real one (port 8001; then set UNINEST_AI_URL=http://127.0.0.1:8001)
-cd ai-service && uv run uvicorn app.main:app --port 8001
+#    ... or the real one (port 8001; then set UNINEST_AI_URL=http://127.0.0.1:8001).
+#    With the real LLM, cap its wait+answer time so questions fit in 300 s:
+cd ai-service && AI_LLM_TIMEOUT_S=120 uv run uvicorn app.main:app --port 8001
 
 # 2. Laravel API
 backend/serve.sh
 
-# 3. Queue worker: ALWAYS with --timeout=330
-cd backend && php artisan queue:work --timeout=330
+# 3. Queue worker: ALWAYS with both queues and --timeout=330
+cd backend && php artisan queue:work --queue=default,questions --timeout=330
 ```
 
-**Why `--timeout=330`:** one indexing request may take up to 300 s (`UNINEST_AI_INDEX_TIMEOUT`). The job stops at
-330 s, and the database queue hands a job to another worker only after 400 s (`DB_QUEUE_RETRY_AFTER`).
-Keep this order (300 < 330 < 400), or a slow job could run twice at the same time.
-Without a worker, uploads stay `queued`. After changing code, restart the worker (`php artisan queue:restart`).
+**Why `--timeout=330`:** one indexing or question request may take up to 300 s (`UNINEST_AI_INDEX_TIMEOUT`,
+`UNINEST_AI_ASK_TIMEOUT`). The job stops at 330 s, and the database queue hands a job to another worker only
+after 400 s (`DB_QUEUE_RETRY_AFTER`). Keep this order (300 < 330 < 400), or a slow job could run twice.
+**Why `--queue=default,questions`:** indexing jobs use `default`, questions use `questions`. A worker started
+without `--queue` only takes `default`, and questions would stay `queued`. (A second worker just for
+`--queue=questions` is optional; the local LLM answers one question at a time anyway.)
+Without a worker, uploads and questions stay `queued`. After changing code or `.env`, restart the worker
+(`php artisan queue:restart`) and the server.
 
 ## Test
 
@@ -100,7 +105,11 @@ Every "not found" (unknown ID, another user's document, unknown route) is the sa
 | GET | `/api/documents/{id}` | owner | one document · `404` if it isn't yours |
 | GET | `/api/documents/{id}/file` | owner | download the PDF (`Content-Disposition: attachment`) · `404` if it isn't yours |
 | POST | `/api/documents/{id}/reindex` | owner | `202` document, indexing queued again · `409 "Indexing is already in progress."` (a queued/indexing state unchanged for 10 minutes counts as stuck and may be restarted) · `503` if the queue is unavailable |
-| DELETE | `/api/documents/{id}` | owner | `204`, row and file removed, AI index removal queued · `404` if it isn't yours |
+| DELETE | `/api/documents/{id}` | owner | `204`, row and file removed, AI index removal queued, its passages removed from question history · `404` if it isn't yours |
+| POST | `/api/questions` | logged in | `{document_ids: [1, 2], question, top_k?}` → `202` question (`status: "queued"`) · `404` if any document isn't yours · `409` documents not ready / 2 questions already waiting · `429` more than 10 per minute · `503` busy or queue unavailable |
+| GET | `/api/questions` | logged in | your questions, newest first, 20 per page |
+| GET | `/api/questions/{id}` | owner | one question (poll this until `status` is `answered`, `refused` or `failed`) |
+| DELETE | `/api/questions/{id}` | owner | `204`, question, answer and stored passages removed |
 
 Register/login/logout need a session, which Sanctum only gives to requests from the SPA (`Origin`/`Referer` in
 `SANCTUM_STATEFUL_DOMAINS`). Other callers get `400 "Cookie login is only available to the UniNest frontend…"`.
@@ -148,6 +157,41 @@ timeout) the error is shown while the job waits to retry (30 s, then 120 s; 3 at
 encrypted PDF, invalid PDF, bad configuration) fail at once with the AI service's code and message, e.g.
 `no_extractable_text`. Laravel's own codes: `ai_unavailable`, `ai_timeout`, `ai_error`, `ai_bad_response`,
 `ai_config_error`, `file_missing`, `indexing_failed`.
+
+### Questions (Milestone 8f)
+
+`POST /api/questions` answers `202` at once; the `AskQuestion` job asks the AI service (`POST /rag/ask`) and the
+SPA polls `GET /api/questions/{id}`. Asking synchronously isn't possible here: `serve.sh` handles one request at
+a time, and an answer can take minutes on this CPU.
+
+- **Rules:** 1–20 of your own documents (`document_ids`, distinct whole numbers), all `ready` (a ready document
+  that is being re-indexed counts; it answers from its previous index). `question` 1–1000 characters, optional
+  `top_k` 1–10. At most **2 pending** (`queued`/`answering`) questions per user, enforced under a per-user cache
+  lock so simultaneous requests can't exceed it; 10 questions per minute per user.
+- **Ownership:** one missing or foreign document ID → the usual `404 {"message":"Not found."}`; nothing is stored
+  or sent. Only your documents' random AI UUIDs are sent to the AI service; responses never contain them.
+- **Status:** `queued` → `answering` → `answered` (answer with valid citations), `refused` (the documents don't
+  support an answer: `refusal_reason` is `no_relevant_sources`, `model_refused`, `no_citations` or
+  `only_invalid_citations`; a normal result) or `failed` (`error_code` + `error_message`; ask again). No automatic retries.
+- **Answer fields:** `answer`, `citations` (`label` like `S1`, `document_id`, `title`, `original_name`,
+  `page_number`, `chunk_index`, `score`), `invalid_citations` (labels the model made up), `sources` (all retrieved
+  passages with their `text`, `score`, `above_min_score`), `truncated`, `support_verified: false`, `citation_note`.
+  Citations are source references only: they point to passages the model was shown, they don't prove the statement.
+- **Error codes:** `document_not_indexed`, `document_deleted`, `document_unavailable`, `index_problem` (re-index),
+  `llm_unavailable`, `llm_timeout`, `llm_bad_response`, `invalid_question`, `ai_unavailable`, `ai_timeout`,
+  `ai_bad_response`, `ai_bad_request`, `ai_config_error`, `ai_error`, `answer_failed`, `queue_unavailable`.
+  Messages are written by Laravel; AI-service messages are never passed on (some contain internal IDs).
+- **The AI answer is checked before it is stored** (`App\Services\AnswerTranslator`): every passage and citation
+  must belong to one of this question's documents, each citation must match a passage shown under the same label
+  and page, and refusal fields must be consistent. Anything else → `failed` / `ai_bad_response`, nothing stored.
+- **Deleting a document** keeps the questions that used it, but its passages and citation details are removed by
+  the database itself (foreign keys) in the same delete: the document shows `deleted: true`, its citations show
+  `source_deleted: true`, `sources_redacted` is `true`. **Privacy trade-off:** the question and the answer text
+  are kept and may quote or paraphrase the deleted PDF. Delete the question (`DELETE /api/questions/{id}`) to
+  remove that too; deleting the account removes all questions.
+- **A document deleted while its question is being answered:** the whole answer is discarded (even if that
+  document wasn't cited) and the question becomes `failed` / `document_deleted`. The job re-checks every
+  selected document inside the same database transaction that would save the answer.
 
 ### Upload rules
 
@@ -225,7 +269,10 @@ encrypted PDF, invalid PDF, bad configuration) fail at once with the AI service'
 | `APP_NAME` | `UniNest` | also names the session cookie (`uninest-session`) |
 | `APP_URL` | `http://localhost:8000` | API address |
 | `DB_CONNECTION` | `sqlite` | database file `database/database.sqlite` (git-ignored) |
-| `SESSION_DRIVER`, `CACHE_STORE`, `QUEUE_CONNECTION` | `database` | no Redis or other services needed |
+| `SESSION_DRIVER`, `QUEUE_CONNECTION` | `database` | no Redis or other services needed |
+| `CACHE_STORE` | `file` | rate limits and the pending-question lock (atomic file locks). **Not** `database`: under parallel requests the database cache's counters failed with `database is locked` (PHP 8.3 starts SQLite transactions DEFERRED) |
+| `DB_BUSY_TIMEOUT` | `5000` (in `config/database.php`) | ms SQLite waits for another writer (web request, worker) before failing |
+| `UNINEST_AI_ASK_TIMEOUT` | `300` | seconds one question may take; keep it < 330. Run the real AI service with `AI_LLM_TIMEOUT_S=120` |
 | `FRONTEND_URL` | `http://localhost:5173` | the only origin CORS allows |
 | `SANCTUM_STATEFUL_DOMAINS` | `localhost:5173,localhost:8000` | domains that get cookie-based auth |
 | `UNINEST_MAX_UPLOAD_KB` | `20480` (commented out) | largest PDF in KB; keep it ≤ `upload_max_filesize` in `php/uploads.ini` |
@@ -239,7 +286,13 @@ encrypted PDF, invalid PDF, bad configuration) fail at once with the AI service'
 - Use `localhost` (not `127.0.0.1`) for both the SPA and the API, or the browser won't send the session cookie.
 - No email verification or password reset yet. Registration reveals whether an email is already taken.
 - Sanctum API tokens never expire (Laravel default); only session cookies are used by the SPA.
-- Asking questions through Laravel (`/rag/ask`) is not wired up yet (Milestone 8f).
+- Question answers from the real LLM haven't been checked on this laptop (cooling problem); all tests use fakes
+  or the mock server's echo LLM.
+- Asking about a document that is being re-indexed waits for that indexing in the AI service (same per-document
+  lock), which can end in `ai_timeout`. Questions also wait behind indexing jobs when one worker runs both queues.
+- The rate limit (10/min) is approximate under bursts: the file cache's counter isn't atomic, so a few
+  simultaneous requests may be counted as one. The 2-pending limit is exact (it uses a lock).
+- Answers aren't streamed; the SPA shows a "thinking…" state while polling.
 - If the queue worker dies mid-job, the document stays `indexing` until the job is retried (after
   `DB_QUEUE_RETRY_AFTER`). A re-index requested in the instant between a job finishing and releasing its
   `ShouldBeUnique` lock is dropped, leaving `queued`. In both cases `POST /reindex` works again once the state is

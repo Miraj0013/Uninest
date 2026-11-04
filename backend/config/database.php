@@ -38,10 +38,12 @@ return [
             'database' => env('DB_DATABASE', database_path('database.sqlite')),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            'busy_timeout' => null,
+            // Milliseconds to wait when another process (web server, queue worker) is writing,
+            // instead of failing at once with "database is locked".
+            'busy_timeout' => (int) env('DB_BUSY_TIMEOUT', 5000),
             'journal_mode' => null,
             'synchronous' => null,
-            'transaction_mode' => 'DEFERRED',
+            'transaction_mode' => 'DEFERRED',  // only used on PHP >= 8.4; PHP 8.3 always begins DEFERRED
         ],
 
         'mysql' => [

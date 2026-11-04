@@ -101,6 +101,40 @@ class AiServiceClient
         throw AiServiceException::badResponse('Unexpected status '.$response->status().' for DELETE', $response->status());
     }
 
+    /**
+     * Ask a question about indexed documents (POST /rag/ask). Returns the decoded JSON body
+     * of a 200 answer; App\Services\AnswerTranslator checks and translates it.
+     * Refusals are normal 200 answers. Only AI document UUIDs are sent, never database IDs.
+     *
+     * @param  list<string>  $aiDocumentIds
+     */
+    public function ask(array $aiDocumentIds, string $question, ?int $topK = null): array
+    {
+        if ($aiDocumentIds === [] || ! array_is_list($aiDocumentIds)) {
+            throw AiServiceException::config('No documents to ask about.');
+        }
+        foreach ($aiDocumentIds as $id) {
+            $this->checkDocumentId((string) $id);
+        }
+
+        $body = ['document_ids' => array_values($aiDocumentIds), 'question' => $question];
+        if ($topK !== null) {
+            $body['top_k'] = $topK;
+        }
+
+        $response = $this->send(fn () => $this->request((int) config('services.uninest_ai.ask_timeout'))
+            ->asJson()
+            ->post('/rag/ask', $body));
+
+        $this->throwUnlessSuccessful($response);
+        $data = $response->status() === 200 ? $response->json() : null;
+        if (! is_array($data) || array_is_list($data)) {
+            throw AiServiceException::badResponse('Ask response is not a JSON object', $response->status());
+        }
+
+        return $data;
+    }
+
     /** True if GET /health answers {"status":"ok"} quickly. Never throws. */
     public function health(): bool
     {
@@ -155,21 +189,33 @@ class AiServiceClient
         if ($status >= 300 && $status < 400) {
             throw AiServiceException::badResponse('Redirect refused (Location: '.$response->header('Location').')', $status);
         }
+        $aiCode = self::aiErrorCode($response);
         if ($status === 503) {
-            throw AiServiceException::unavailable($status);
+            throw AiServiceException::unavailable($status, (string) $aiCode, $aiCode);
         }
         if ($status >= 500) {
-            throw AiServiceException::serverError($status, (string) $response->json('detail.error'));
+            throw AiServiceException::serverError($status, (string) $aiCode, $aiCode);
         }
 
         // 4xx: the AI service explains why with {"detail": {"error": "...", "message": "..."}}.
-        $code = $response->json('detail.error');
         $message = $response->json('detail.message');
-        if (is_string($code) && preg_match('/^[a-z0-9_]{1,64}$/', $code) && is_string($message)) {
-            throw AiServiceException::rejected($code, mb_substr($message, 0, 500), $status);
+        if ($aiCode !== null && is_string($message)) {
+            throw AiServiceException::rejected($aiCode, mb_substr($message, 0, 500), $status);
         }
 
         throw AiServiceException::badResponse('Unrecognised '.$status.' response', $status);
+    }
+
+    /** The AI service's snake_case error code from {"detail": {"error": ...}}, if well-formed. */
+    private static function aiErrorCode(Response $response): ?string
+    {
+        try {
+            $code = $response->json('detail.error');
+        } catch (Throwable) {
+            return null;
+        }
+
+        return is_string($code) && preg_match('/^[a-z0-9_]{1,64}$/', $code) ? $code : null;
     }
 
     private function validatedIndexResult(Response $response, string $aiDocumentId): array

@@ -57,6 +57,12 @@ class User extends Authenticatable
         return $this->hasMany(Document::class);
     }
 
+    /** @return HasMany<Question, $this> */
+    public function questions(): HasMany
+    {
+        return $this->hasMany(Question::class);
+    }
+
     /**
      * Get the attributes that should be cast.
      *

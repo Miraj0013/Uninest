@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\HealthController;
+use App\Http\Controllers\QuestionController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -28,4 +29,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/documents/{document}/file', [DocumentController::class, 'download']);
     Route::delete('/documents/{document}', [DocumentController::class, 'destroy']);
     Route::post('/documents/{document}/reindex', [DocumentController::class, 'reindex']);
+
+    // Questions about your own documents (answers arrive asynchronously; poll GET /questions/{id}).
+    Route::get('/questions', [QuestionController::class, 'index']);
+    Route::post('/questions', [QuestionController::class, 'store'])->middleware('throttle:questions');
+    Route::get('/questions/{question}', [QuestionController::class, 'show']);
+    Route::delete('/questions/{question}', [QuestionController::class, 'destroy']);
 });

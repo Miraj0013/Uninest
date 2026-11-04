@@ -47,6 +47,7 @@ return [
         'url' => env('UNINEST_AI_URL', 'http://127.0.0.1:8011'),
         'connect_timeout' => (int) env('UNINEST_AI_CONNECT_TIMEOUT', 5),
         'index_timeout' => (int) env('UNINEST_AI_INDEX_TIMEOUT', 300),
+        'ask_timeout' => (int) env('UNINEST_AI_ASK_TIMEOUT', 300),
         'health_timeout' => 3,
     ],
 
