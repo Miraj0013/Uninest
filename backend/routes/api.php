@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\QuestionController;
@@ -22,7 +23,11 @@ Route::middleware('auth:sanctum')->group(function () {
         return $request->user();
     });
 
-    // A user's own PDF documents. Other users' documents answer 404.
+    // Academic catalog (read-only; admin-managed through CatalogSeeder).
+    Route::get('/courses', [CatalogController::class, 'courses']);
+    Route::get('/teachers', [CatalogController::class, 'teachers']);
+
+    // PDF study materials: your own, and shared ones (see DocumentPolicy).
     Route::get('/documents', [DocumentController::class, 'index']);
     Route::post('/documents', [DocumentController::class, 'store']);
     Route::get('/documents/{document}', [DocumentController::class, 'show']);

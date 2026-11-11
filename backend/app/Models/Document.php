@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\DocumentStatus;
+use App\Enums\DocumentVisibility;
+use App\Enums\MaterialType;
 use Database\Factories\DocumentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -12,11 +14,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * An uploaded PDF. The file lives on the private "local" disk at stored_path.
+ * Milestone 10a: optional catalog metadata (course, section, teacher, topic, material type)
+ * and a visibility (shared or private). user_id is null once the uploader's account was
+ * deleted (only shared documents are kept then).
  * Create and delete documents through App\Services\DocumentStorage so the
  * file and the database row stay consistent.
  */
 #[Fillable([
-    'ai_document_id', 'original_name', 'title', 'stored_path', 'mime_type', 'size_bytes', 'sha256', 'status',
+    'ai_document_id', 'course_id', 'section_id', 'teacher_id', 'original_name', 'title', 'topic', 'material_type',
+    'visibility', 'stored_path', 'mime_type', 'size_bytes', 'sha256', 'status',
     'reindex_state', 'page_count', 'chunk_count', 'pages_without_text', 'index_error_code', 'index_error_message',
     'index_error_at', 'indexed_at',
 ])]
@@ -30,6 +36,8 @@ class Document extends Model
     {
         return [
             'status' => DocumentStatus::class,
+            'visibility' => DocumentVisibility::class,
+            'material_type' => MaterialType::class,
             'size_bytes' => 'integer',
             'page_count' => 'integer',
             'chunk_count' => 'integer',
@@ -45,9 +53,42 @@ class Document extends Model
         return $this->status === DocumentStatus::Ready;
     }
 
-    /** @return BelongsTo<User, $this> */
+    /** Can $user use this document? Its uploader always; everyone logged in if it is shared. */
+    public function isVisibleTo(User $user): bool
+    {
+        return $this->isOwnedBy($user) || $this->visibility === DocumentVisibility::Shared;
+    }
+
+    public function isOwnedBy(User $user): bool
+    {
+        return $this->user_id !== null && $this->user_id === $user->id;
+    }
+
+    /**
+     * The uploader; null once their account was deleted.
+     *
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** @return BelongsTo<Course, $this> */
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class);
+    }
+
+    /** @return BelongsTo<Section, $this> */
+    public function section(): BelongsTo
+    {
+        return $this->belongsTo(Section::class);
+    }
+
+    /** @return BelongsTo<Teacher, $this> */
+    public function teacher(): BelongsTo
+    {
+        return $this->belongsTo(Teacher::class);
     }
 }

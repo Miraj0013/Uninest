@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Enums\DocumentStatus;
+use App\Enums\DocumentVisibility;
+use App\Enums\MaterialType;
 use App\Exceptions\DuplicateDocumentException;
 use App\Http\Resources\DocumentResource;
 use App\Jobs\IndexDocument;
 use App\Models\Document;
+use App\Models\Section;
 use App\Rules\PdfSignature;
 use App\Services\DocumentStorage;
 use Illuminate\Http\JsonResponse;
@@ -16,12 +19,15 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 /**
- * A user's own PDF documents. Every route checks ownership (DocumentPolicy);
- * other users' documents answer 404.
+ * PDF study materials. Shared materials can be listed, viewed and downloaded by every
+ * logged-in student; private ones only by their uploader; only the uploader can re-index
+ * or delete (DocumentPolicy). Documents a student may not see answer 404.
  */
 class DocumentController extends Controller
 {
@@ -29,11 +35,47 @@ class DocumentController extends Controller
     {
     }
 
+    /** Columns that ?search= looks in. */
+    private const SEARCH_COLUMNS = ['title', 'original_name', 'topic'];
+
+    /**
+     * GET /api/documents: ?scope=mine (default: your own uploads, shared or private) or
+     * ?scope=shared (every shared material, yours included), with optional filters
+     * course_id, section_id, teacher_id, material_type and search (title, file name, topic).
+     */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $documents = $request->user()->documents()
+        $filters = $request->validate([
+            'scope' => ['nullable', Rule::in(['mine', 'shared'])],
+            'course_id' => ['nullable', 'integer'],
+            'section_id' => ['nullable', 'integer'],
+            'teacher_id' => ['nullable', 'integer'],
+            'material_type' => ['nullable', Rule::enum(MaterialType::class)],
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $query = ($filters['scope'] ?? 'mine') === 'shared'
+            ? Document::query()->where('visibility', DocumentVisibility::Shared->value)
+            : $request->user()->documents();
+
+        foreach (['course_id', 'section_id', 'teacher_id', 'material_type'] as $column) {
+            if (isset($filters[$column])) {
+                $query->where($column, $filters[$column]);
+            }
+        }
+        if (filled($filters['search'] ?? null)) {
+            $term = '%'.addcslashes(trim($filters['search']), '%_\\').'%';
+            $query->where(function ($q) use ($term) {
+                foreach (self::SEARCH_COLUMNS as $column) {
+                    $q->orWhereRaw("{$column} like ? escape '\\'", [$term]);
+                }
+            });
+        }
+
+        $documents = $query->with(DocumentResource::RELATIONS)
             ->latest()->latest('id')
-            ->paginate(config('uninest.documents_per_page'));
+            ->paginate(config('uninest.documents_per_page'))
+            ->withQueryString();
 
         return DocumentResource::collection($documents);
     }
@@ -48,10 +90,18 @@ class DocumentController extends Controller
                 new PdfSignature,
             ],
             'title' => ['nullable', 'string', 'max:255'],
+            'course_id' => ['nullable', 'integer', Rule::exists('courses', 'id')],
+            // A section must belong to the chosen course (so it needs a course).
+            'section_id' => ['nullable', 'integer', Rule::exists('sections', 'id')->where('course_id', $request->integer('course_id'))],
+            'teacher_id' => ['nullable', 'integer', Rule::exists('teachers', 'id')],
+            'topic' => ['nullable', 'string', 'max:255'],
+            'material_type' => ['nullable', Rule::enum(MaterialType::class)],
+            'visibility' => ['nullable', Rule::enum(DocumentVisibility::class)],
         ]);
+        $metadata = $this->catalogMetadata($data);
 
         try {
-            $document = $this->storage->store($request->user(), $data['file'], $data['title'] ?? null);
+            $document = $this->storage->store($request->user(), $data['file'], $data['title'] ?? null, $metadata);
         } catch (DuplicateDocumentException $exception) {
             return response()->json([
                 'message' => $exception->getMessage(),
@@ -65,7 +115,57 @@ class DocumentController extends Controller
 
         $this->queueIndexing($document);
 
-        return (new DocumentResource($document->refresh()))->response()->setStatusCode(201);
+        return (new DocumentResource($document->refresh()->load(DocumentResource::RELATIONS)))
+            ->additional(['meta' => ['duplicates_in_course' => $this->sharedDuplicatesInCourse($document)]])
+            ->response()->setStatusCode(201);
+    }
+
+    /**
+     * The metadata to store. The teacher defaults to the section's teacher; a teacher who
+     * does not teach the chosen section is refused. Visibility defaults to shared.
+     *
+     * @return array<string, mixed>
+     */
+    private function catalogMetadata(array $data): array
+    {
+        $teacherId = $data['teacher_id'] ?? null;
+        if (isset($data['section_id'])) {
+            $sectionTeacher = Section::query()->whereKey($data['section_id'])->value('teacher_id');
+            if ($teacherId !== null && $sectionTeacher !== null && (int) $teacherId !== (int) $sectionTeacher) {
+                throw ValidationException::withMessages(['teacher_id' => 'This teacher does not teach the selected section.']);
+            }
+            $teacherId ??= $sectionTeacher;
+        }
+
+        return array_filter([
+            'course_id' => $data['course_id'] ?? null,
+            'section_id' => $data['section_id'] ?? null,
+            'teacher_id' => $teacherId,
+            'topic' => isset($data['topic']) ? trim($data['topic']) : null,
+            'material_type' => $data['material_type'] ?? null,
+            'visibility' => $data['visibility'] ?? null,
+        ], fn ($value) => $value !== null && $value !== '');
+    }
+
+    /**
+     * IDs of other students' SHARED copies of the same file in the same course, so the
+     * uploader can be warned. Private copies are never revealed. Same-student duplicates
+     * are already refused (409).
+     *
+     * @return list<int>
+     */
+    private function sharedDuplicatesInCourse(Document $document): array
+    {
+        if ($document->course_id === null) {
+            return [];
+        }
+
+        return Document::query()
+            ->where('course_id', $document->course_id)
+            ->where('sha256', $document->sha256)
+            ->where('visibility', DocumentVisibility::Shared->value)
+            ->whereKeyNot($document->id)
+            ->orderBy('id')->limit(5)->pluck('id')->all();
     }
 
     /**
@@ -105,7 +205,7 @@ class DocumentController extends Controller
     {
         Gate::authorize('view', $document);
 
-        return new DocumentResource($document);
+        return new DocumentResource($document->load(DocumentResource::RELATIONS));
     }
 
     public function download(Document $document): StreamedResponse|JsonResponse

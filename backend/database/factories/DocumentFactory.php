@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Enums\DocumentStatus;
+use App\Enums\DocumentVisibility;
 use App\Models\Document;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -28,7 +29,13 @@ class DocumentFactory extends Factory
             'sha256' => hash('sha256', Str::random(32)),
             'ai_document_id' => fn () => (string) Str::uuid(),
             'status' => DocumentStatus::Uploaded,
+            'visibility' => DocumentVisibility::Private,  // like documents from before 10a; use shared() for shared ones
         ];
+    }
+
+    public function shared(): static
+    {
+        return $this->state(['visibility' => DocumentVisibility::Shared]);
     }
 
     /** An indexed document (as if IndexDocument had succeeded). */

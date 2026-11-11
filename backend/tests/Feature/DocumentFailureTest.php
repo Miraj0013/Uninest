@@ -38,9 +38,10 @@ class DocumentFailureTest extends TestCase
         return Storage::disk(DocumentStorage::DISK);
     }
 
+    /** A private upload: since 10a, account deletion only removes private documents (and their files). */
     private function uploadOne(): Document
     {
-        $this->post('/api/documents', ['file' => DocumentTest::pdf()], ['Accept' => 'application/json'])->assertCreated();
+        $this->post('/api/documents', ['file' => DocumentTest::pdf(), 'visibility' => 'private'], ['Accept' => 'application/json'])->assertCreated();
 
         return Document::sole();
     }

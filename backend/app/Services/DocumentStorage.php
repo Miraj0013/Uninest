@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\DocumentStatus;
+use App\Enums\DocumentVisibility;
 use App\Exceptions\DocumentStorageException;
 use App\Exceptions\DuplicateDocumentException;
 use App\Jobs\DeleteDocumentIndex;
@@ -43,7 +44,10 @@ class DocumentStorage
      * The quick check below only avoids storing a large file for nothing; the
      * UNIQUE (user_id, sha256) constraint decides, even for simultaneous uploads.
      */
-    public function store(User $user, UploadedFile $file, ?string $title = null): Document
+    /**
+     * @param  array<string, mixed>  $metadata  course_id, section_id, teacher_id, topic, material_type, visibility
+     */
+    public function store(User $user, UploadedFile $file, ?string $title = null, array $metadata = []): Document
     {
         $directory = 'documents/'.$user->id;
         $name = Str::uuid().'.pdf';
@@ -63,6 +67,8 @@ class DocumentStorage
             return $user->documents()->create([
                 'original_name' => self::displayName($file->getClientOriginalName()),
                 'title' => $title,
+                'visibility' => DocumentVisibility::Shared,  // the default; $metadata may say private
+                ...$metadata,
                 'stored_path' => $path,
                 'mime_type' => $mime,
                 'size_bytes' => $size,

@@ -245,7 +245,7 @@ class DocumentTest extends TestCase
     public function test_other_users_documents_are_invisible_and_untouchable(): void
     {
         $owner = $this->actingAsUser();
-        $id = $this->upload(self::pdf('private.pdf'))->json('data.id');
+        $id = $this->upload(self::pdf('private.pdf'), ['visibility' => 'private'])->json('data.id');
         $path = Document::find($id)->stored_path;
 
         $this->actingAsUser(User::factory()->create());  // a different student
@@ -307,11 +307,11 @@ class DocumentTest extends TestCase
 
     // --- deleting a user removes their files ----------------------------------------------------
 
-    public function test_deleting_a_user_removes_their_pdf_files_but_not_others(): void
+    public function test_deleting_a_user_removes_their_private_pdf_files_but_not_others(): void
     {
         $leaving = $this->actingAsUser();
-        $this->upload(self::pdf('a.pdf'))->assertCreated();
-        $this->upload(self::pdf('b.pdf'))->assertCreated();
+        $this->upload(self::pdf('a.pdf'), ['visibility' => 'private'])->assertCreated();
+        $this->upload(self::pdf('b.pdf'), ['visibility' => 'private'])->assertCreated();
         $leavingPaths = Document::pluck('stored_path')->all();
 
         $staying = $this->actingAsUser(User::factory()->create());

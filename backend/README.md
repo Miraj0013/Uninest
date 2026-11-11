@@ -6,8 +6,10 @@ The REST API between the React SPA (`../frontend`, not started yet) and the UniN
 React SPA (localhost:5173) ──▶ Laravel API (localhost:8000) ──▶ AI service (127.0.0.1:8001, or mock on :8011)
 ```
 
-Status: **Milestone 8f**: accounts (Sanctum cookies), private PDF document management, indexing of every
-uploaded PDF in the AI service, and questions about your own indexed documents, all through a queue worker.
+Status: **Milestone 10a**: accounts (Sanctum cookies), PDF study materials with an academic catalog (course,
+section, teacher, topic, material type) and shared/private visibility, indexing of every uploaded PDF in the AI
+service, and questions about your own indexed documents, all through a queue worker. Questions about other
+students' shared materials come in 10b.
 
 ## Requirements
 
@@ -100,12 +102,14 @@ Every "not found" (unknown ID, another user's document, unknown route) is the sa
 | POST | `/api/auth/login` | none | `{email, password, remember?}` (email is case-insensitive) → `200` user · `422` "The provided credentials are incorrect." · `429` after 5 failed tries per minute (per email + IP) |
 | POST | `/api/auth/logout` | logged in | `204`, session ended |
 | GET | `/api/user` | logged in | the current user (`401` otherwise) |
-| GET | `/api/documents` | logged in | your documents, newest first, 20 per page (`data`, `links`, `meta`) |
-| POST | `/api/documents` | logged in | multipart `file` (PDF) + optional `title` → `201` document (`status: "queued"`) · `409 {"message":"You have already uploaded this file.","existing_document_id":N}` for the same content twice |
-| GET | `/api/documents/{id}` | owner | one document · `404` if it isn't yours |
-| GET | `/api/documents/{id}/file` | owner | download the PDF (`Content-Disposition: attachment`) · `404` if it isn't yours |
-| POST | `/api/documents/{id}/reindex` | owner | `202` document, indexing queued again · `409 "Indexing is already in progress."` (a queued/indexing state unchanged for 10 minutes counts as stuck and may be restarted) · `503` if the queue is unavailable |
-| DELETE | `/api/documents/{id}` | owner | `204`, row and file removed, AI index removal queued, its passages removed from question history · `404` if it isn't yours |
+| GET | `/api/courses` | logged in | every course with its sections and their teachers (catalog, read-only) |
+| GET | `/api/teachers` | logged in | every teacher (`id`, `name`, `initials`) |
+| GET | `/api/documents` | logged in | `?scope=mine` (default: your uploads, shared or private) or `?scope=shared` (all shared materials); filters `course_id`, `section_id`, `teacher_id`, `material_type`, `search` (title, file name, topic; `%`/`_` are literal); newest first, 20 per page, filters kept in `links` |
+| POST | `/api/documents` | logged in | multipart `file` (PDF) + optional `title`, `course_id`, `section_id` (must belong to the course), `teacher_id` (defaults to the section's teacher; must match it), `topic`, `material_type` (`slides`, `lecture_notes`, `handout`, `study_guide`, `other`), `visibility` (`shared` default, or `private`) → `201` document (`status: "queued"`) + `meta.duplicates_in_course` (IDs of other students' **shared** copies of the same file in that course) · `409 {"message":"You have already uploaded this file.","existing_document_id":N}` for your own duplicate |
+| GET | `/api/documents/{id}` | uploader, or anyone if shared | one document · `404` if it is someone else's private document |
+| GET | `/api/documents/{id}/file` | uploader, or anyone if shared | download the PDF (`Content-Disposition: attachment`) · `404` as above |
+| POST | `/api/documents/{id}/reindex` | uploader | `403` for someone else's shared document · `202` document, indexing queued again · `409 "Indexing is already in progress."` (a queued/indexing state unchanged for 10 minutes counts as stuck and may be restarted) · `503` if the queue is unavailable |
+| DELETE | `/api/documents/{id}` | uploader | `204`, row and file removed, AI index removal queued, its passages removed from question history · `403` for someone else's shared document · `404` for someone else's private one |
 | POST | `/api/questions` | logged in | `{document_ids: [1, 2], question, top_k?}` → `202` question (`status: "queued"`) · `404` if any document isn't yours · `409` documents not ready / 2 questions already waiting · `429` more than 10 per minute · `503` busy or queue unavailable |
 | GET | `/api/questions` | logged in | your questions, newest first, 20 per page |
 | GET | `/api/questions/{id}` | owner | one question (poll this until `status` is `answered`, `refused` or `failed`) |
@@ -202,12 +206,20 @@ a time, and an answer can take minutes on this CPU.
 
 ## Data model
 
-`documents` (migrations `2026_11_03_134153_create_documents_table.php` and `2026_11_04_053601_add_ai_indexing_to_documents_table.php`):
+Catalog (migration `2026_11_11_000001_create_academic_catalog_tables.php`, filled by `Database\Seeders\CatalogSeeder`, admin-managed,
+no API to change it): `courses` (`code` unique, `title`), `teachers` (`name`, `initials` unique), `sections` (`course_id` cascade,
+`teacher_id` nullable set-null, `name`, `UNIQUE(course_id, name)`). Run `php artisan db:seed --class=CatalogSeeder` (safe to repeat).
+
+`documents` (migrations `2026_11_03_134153_create_documents_table.php`, `2026_11_04_053601_add_ai_indexing_to_documents_table.php`,
+`2026_11_11_000002_add_catalog_and_sharing_to_documents_table.php`):
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | bigint PK | |
-| `user_id` | FK → users, cascade on delete | owner |
+| `user_id` | FK → users, nullable, **set null on delete** | uploader; `NULL` = their account was deleted (only shared documents remain) |
+| `course_id`, `section_id`, `teacher_id` | FK, nullable, set null on delete | catalog links (10a); documents from before 10a have none |
+| `topic`, `material_type` | string, nullable | `App\Enums\MaterialType` |
+| `visibility` | string, default `private` | `App\Enums\DocumentVisibility`; documents from before 10a became `private`; new uploads default to `shared` in `DocumentStorage` |
 | `ai_document_id` | uuid, unique | the AI service's `document_id` (random, never reused, **never returned by the API**) |
 | `original_name` | string | cleaned display name (no folders, no control characters); never used as a path |
 | `title` | string, nullable | |
@@ -225,9 +237,11 @@ a time, and an answer can take minutes on this CPU.
 - **Delete:** the file is moved to `storage/app/private/trash/`, then the row is deleted. If deleting the row fails, the
   file is moved back. If the file can't be moved, the row isn't touched. Only after the row is gone is the trashed file deleted.
   A failed delete answers `500 "The document could not be deleted. Nothing was removed."`
-- **Deleting a user:** the database removes their document rows (cascade), and the `User` model removes their PDF files
-  only *after* the delete is committed (`DB::afterCommit`). If the delete fails, is cancelled, or an enclosing transaction
-  rolls back, the files stay. Deleting users with raw queries (`User::where(...)->delete()`) skips this cleanup: delete models instead.
+- **Deleting a user:** their **shared** documents stay for other students, with `user_id` set to `NULL` (shown as no
+  uploader; nobody can delete or re-index them through the API). Their **private** documents are deleted: the `User` model
+  remembers them before the delete, removes the rows after it, and removes their PDF files and AI indexes only *after* the
+  delete is committed (`DB::afterCommit`). If the delete fails, is cancelled, or an enclosing transaction rolls back, everything
+  stays. Deleting users with raw queries (`User::where(...)->delete()`) skips this cleanup: delete models instead.
 - Downloading a document whose file is missing answers a clean `404`.
 - **AI indexes:** after a document row is deleted (and committed), a `DeleteDocumentIndex` job removes its index by
   `ai_document_id` (not indexed = success; up to 5 tries). Deleting a user queues this for each of their documents, also
@@ -250,7 +264,9 @@ a time, and an answer can take minutes on this CPU.
 
 ## Security
 
-- Ownership is checked on every document route (`DocumentPolicy`); other users' documents answer **404**, so IDs can't be probed.
+- Every document route checks `DocumentPolicy`: view/download for the uploader or for shared documents; re-index/delete for
+  the uploader only (`403` on someone else's shared document). Someone else's **private** document always answers **404**, so its
+  ID can't be probed. Responses show the uploader's name only (never e-mail or user ID); duplicate warnings list only shared copies.
 - Files are stored on the private disk (`storage/app/private`, not web-accessible) under generated names; the client filename is display-only.
 - `user_id` always comes from the logged-in user (mass-assignment safe).
 - Passwords: hashed, at least 8 characters, confirmed. Emails must be lowercase and unique.
@@ -283,6 +299,11 @@ a time, and an answer can take minutes on this CPU.
 
 ## Known limitations
 
+- **Sharing (10a):** new uploads are shared by default. The 9b web interface does not send `visibility` or catalog fields yet,
+  so uploads made through it are shared without a course until 10c adds those fields. Metadata can't be edited after upload,
+  the catalog has no admin interface, and search is a simple text match (no ranking).
+- Questions can still only use your own documents; asking about other students' shared materials is Milestone 10b.
+- Shared documents of deleted accounts have no uploader and can't be removed through the API (an admin would delete them).
 - Use `localhost` (not `127.0.0.1`) for both the SPA and the API, or the browser won't send the session cookie.
 - No email verification or password reset yet. Registration reveals whether an email is already taken.
 - Sanctum API tokens never expire (Laravel default); only session cookies are used by the SPA.

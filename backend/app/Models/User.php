@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\DocumentVisibility;
 use App\Services\DocumentStorage;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -21,33 +22,42 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
-    /** Stored PDF paths remembered between the "deleting" and "deleted" events. */
-    protected array $documentPathsToDelete = [];
-
-    /** AI-service index IDs remembered between the "deleting" and "deleted" events. */
-    protected array $aiDocumentIdsToDelete = [];
+    /** The user's PRIVATE documents, remembered between the "deleting" and "deleted" events. */
+    protected array $privateDocumentsToDelete = [];
 
     /**
-     * The database removes a user's document rows by cascade, but not their PDF
-     * files or AI-service indexes. Remember both before the delete and remove them
-     * only after the delete succeeded and is committed: if the delete fails, is
-     * cancelled, or an enclosing transaction rolls back, everything stays.
+     * Deleting an account (Milestone 10a):
+     * - SHARED documents stay for other students; the database sets their user_id to
+     *   NULL (anonymous uploader). Their files and AI indexes are kept.
+     * - PRIVATE documents are deleted: their rows here, their PDF files and AI indexes
+     *   only after the delete is committed.
+     * The private documents are remembered before the user row goes and removed after it
+     * is gone, so if the delete fails, is cancelled, or an enclosing transaction rolls
+     * back, everything stays.
      */
     protected static function booted(): void
     {
         static::deleting(function (User $user) {
-            $user->documentPathsToDelete = $user->documents()->pluck('stored_path')->all();
-            $user->aiDocumentIdsToDelete = $user->documents()->pluck('ai_document_id')->all();
+            $user->privateDocumentsToDelete = $user->documents()
+                ->where('visibility', DocumentVisibility::Private->value)
+                ->get(['id', 'stored_path', 'ai_document_id'])
+                ->all();
         });
 
         static::deleted(function (User $user) {
-            $paths = $user->documentPathsToDelete;
-            $aiDocumentIds = $user->aiDocumentIdsToDelete;
-            $user->documentPathsToDelete = $user->aiDocumentIdsToDelete = [];
+            $documents = collect($user->privateDocumentsToDelete);
+            $user->privateDocumentsToDelete = [];
+            if ($documents->isEmpty()) {
+                return;
+            }
+
+            // Their user_id is NULL now (ON DELETE SET NULL); remove the rows by ID.
+            Document::query()->whereKey($documents->pluck('id'))->delete();
+            $paths = $documents->pluck('stored_path')->all();
 
             // Runs immediately when no transaction is open; otherwise only after COMMIT.
             DB::afterCommit(fn () => app(DocumentStorage::class)->deleteFiles($paths));
-            DocumentStorage::queueIndexDeletion($aiDocumentIds);  // also waits for COMMIT
+            DocumentStorage::queueIndexDeletion($documents->pluck('ai_document_id')->all());  // also waits for COMMIT
         });
     }
 
