@@ -98,7 +98,7 @@ export async function ensureCsrfCookie() {
  */
 export async function apiRequest(path, options = {}) {
   const { method = 'GET', body, signal, notifyUnauthorized = true, retryOn419 = true } = options
-  const headers = { Accept: 'application/json' }
+  const headers = await baseHeaders(method)
   let payload
 
   if (body instanceof FormData) {
@@ -106,16 +106,6 @@ export async function apiRequest(path, options = {}) {
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     payload = JSON.stringify(body)
-  }
-
-  if (CHANGES_SOMETHING.has(method)) {
-    if (!readCookie('XSRF-TOKEN')) {
-      await ensureCsrfCookie()
-    }
-    const token = readCookie('XSRF-TOKEN')
-    if (token) {
-      headers['X-XSRF-TOKEN'] = token
-    }
   }
 
   let response
@@ -137,24 +127,148 @@ export async function apiRequest(path, options = {}) {
   if (response.ok) {
     return data
   }
+  throw failure(response.status, data, notifyUnauthorized)
+}
 
-  const error = toApiError(response.status, data)
-  if (response.status === 401 && notifyUnauthorized && unauthorizedHandler) {
+/**
+ * Upload a FormData body with POST and report progress (0..1) through `onProgress`.
+ * Uses XMLHttpRequest because fetch() can't report upload progress. Same rules as
+ * apiRequest: cookies, CSRF header, one retry on 419, 401 handling, ApiError.
+ * Cancelling through `signal` rejects with an AbortError.
+ */
+export async function apiUpload(path, formData, options = {}) {
+  const { onProgress, signal, notifyUnauthorized = true, retryOn419 = true } = options
+  const headers = await baseHeaders('POST')
+
+  const { status, data } = await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_URL}${path}`)
+    xhr.withCredentials = true
+    for (const [name, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(name, value)
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total)
+    }
+    xhr.onload = () => resolve({ status: xhr.status, data: parseJson(xhr.getResponseHeader('Content-Type'), xhr.responseText) })
+    xhr.onerror = () => reject(new ApiError(0, UPLOAD_FAILED_MESSAGE))
+    xhr.onabort = () => reject(new DOMException('The upload was cancelled.', 'AbortError'))
+    if (signal) {
+      if (signal.aborted) {
+        reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        return
+      }
+      signal.addEventListener('abort', () => xhr.abort(), { once: true })
+    }
+    xhr.send(formData)
+  })
+
+  if (status === 419 && retryOn419) {
+    await ensureCsrfCookie()
+    return apiUpload(path, formData, { ...options, retryOn419: false })
+  }
+  if (status >= 200 && status < 300) {
+    return data
+  }
+  throw failure(status, data, notifyUnauthorized)
+}
+
+/** Shown when an upload never got an answer: a file over PHP's limit can end the connection early. */
+export const UPLOAD_FAILED_MESSAGE = 'Upload failed: the file may be too large, or the server is unreachable.'
+
+/**
+ * Download a file (GET). Returns { blob, filename }; filename comes from the
+ * Content-Disposition header (Laravel lets the SPA read it through CORS), or null.
+ */
+export async function apiDownload(path, options = {}) {
+  const { signal, notifyUnauthorized = true } = options
+  let response
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      headers: { Accept: 'application/pdf, application/json' },
+      credentials: 'include',
+      signal,
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw error
+    }
+    throw new ApiError(0, DEFAULT_MESSAGES[0])
+  }
+  if (!response.ok) {
+    throw failure(response.status, await readBody(response), notifyUnauthorized)
+  }
+  return {
+    blob: await response.blob(),
+    filename: filenameFromContentDisposition(response.headers.get('Content-Disposition')),
+  }
+}
+
+/**
+ * The file name from a Content-Disposition header, preferring the UTF-8 form
+ * (filename*=utf-8''Gr%C3%B6%C3%9Fe.pdf) over the plain one. Folders and control
+ * characters are removed. Returns null when there is no usable name.
+ */
+export function filenameFromContentDisposition(header) {
+  if (!header) return null
+  const encoded = /filename\*\s*=\s*([\w-]+)''([^;]+)/i.exec(header)
+  if (encoded) {
+    try {
+      const name = cleanFilename(decodeURIComponent(encoded[2].trim().replace(/^"(.*)"$/, '$1')))
+      if (name) return name
+    } catch {
+      // fall back to the plain filename below
+    }
+  }
+  const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))/i.exec(header)
+  if (plain) {
+    return cleanFilename(plain[1] !== undefined ? plain[1].replace(/\\(.)/g, '$1') : plain[2].trim())
+  }
+  return null
+}
+
+function cleanFilename(name) {
+  const base = name.split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return base === '' || base === '.' || base === '..' ? null : base
+}
+
+/** Accept header plus, for requests that change something, the CSRF header. */
+async function baseHeaders(method) {
+  const headers = { Accept: 'application/json' }
+  if (CHANGES_SOMETHING.has(method)) {
+    if (!readCookie('XSRF-TOKEN')) {
+      await ensureCsrfCookie()
+    }
+    const token = readCookie('XSRF-TOKEN')
+    if (token) {
+      headers['X-XSRF-TOKEN'] = token
+    }
+  }
+  return headers
+}
+
+/** Build the ApiError for a failed response, telling the AuthProvider about a 401. */
+function failure(status, data, notifyUnauthorized) {
+  const error = toApiError(status, data)
+  if (status === 401 && notifyUnauthorized && unauthorizedHandler) {
     unauthorizedHandler()
   }
-  throw error
+  return error
 }
 
 async function readBody(response) {
   if (response.status === 204) {
     return null
   }
-  const type = response.headers.get('Content-Type') || ''
-  if (!type.includes('application/json')) {
+  return parseJson(response.headers.get('Content-Type'), await response.text())
+}
+
+function parseJson(contentType, text) {
+  if (!(contentType || '').includes('application/json') || !text) {
     return null
   }
   try {
-    return await response.json()
+    return JSON.parse(text)
   } catch {
     return null
   }

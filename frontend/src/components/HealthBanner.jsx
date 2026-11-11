@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
 import { API_URL } from '../api/client.js'
 import { getHealth } from '../api/health.js'
+import { usePolling } from '../hooks/usePolling.js'
 
 const CHECK_EVERY_MS = 60_000
 
@@ -21,33 +21,9 @@ export function healthMessage(health) {
   return null
 }
 
-/** Checks GET /api/health on start and then every minute; one request at a time. */
+/** Checks GET /api/health on start and then every minute (usePolling: one request at a time). */
 export default function HealthBanner() {
-  const [health, setHealth] = useState(undefined) // undefined = not checked yet
-
-  useEffect(() => {
-    let stopped = false
-    let timer = null
-    let controller = null
-
-    async function check() {
-      controller = new AbortController()
-      try {
-        const result = await getHealth({ signal: controller.signal })
-        if (!stopped) setHealth(result)
-      } catch {
-        return // aborted while leaving the page
-      }
-      if (!stopped) timer = setTimeout(check, CHECK_EVERY_MS)
-    }
-    check()
-
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      controller?.abort()
-    }
-  }, [])
+  const { data: health } = usePolling((signal) => getHealth({ signal }), { nextDelay: () => CHECK_EVERY_MS })
 
   const message = health === undefined ? null : healthMessage(health)
   if (!message) return null

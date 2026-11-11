@@ -14,6 +14,11 @@ export const MAX_REQUESTS = 25
 
 let loopReport = null
 
+/** Record a request loop (also used by fakeXhr.js); the first report wins. */
+export function reportLoop(message) {
+  loopReport ??= message
+}
+
 /** Returns (and clears) the request-loop report of the current test, if any. */
 export function takeLoopReport() {
   const report = loopReport
