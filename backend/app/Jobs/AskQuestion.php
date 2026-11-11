@@ -21,11 +21,11 @@ use Throwable;
  * Safety rules:
  * - Claim first: only the worker that changes "queued" to "answering" continues,
  *   so two workers can never answer the same question.
- * - Only documents that still exist, belong to the question's owner and are ready
- *   are sent, and only by their AI UUIDs. The answer is translated back with that
+ * - Only documents the question's owner may still use (their own, or shared; 10b) and
+ *   that are ready are sent, and only by their AI UUIDs. The answer is translated back with that
  *   same map; anything referring to another document is rejected (AnswerTranslator).
  * - Before saving, one write transaction re-checks that EVERY selected document
- *   still exists with the same owner and UUID. If any was deleted meanwhile, the
+ *   still exists, is still usable by the asker (own or shared) and has the same UUID. If any was deleted meanwhile, the
  *   whole answer is discarded, even if that document wasn't cited. A document
  *   deleted after the save is redacted by the foreign keys (see the migration).
  * - No automatic retries (tries = 1): each attempt is real CPU/LLM load. The user asks again.
@@ -81,13 +81,15 @@ class AskQuestion implements ShouldQueue
 
         $documentIds = $question->questionDocuments->pluck('document_id')->all();
         if ($documentIds === [] || in_array(null, $documentIds, true)) {
-            $this->markFailed('document_deleted', 'A selected document was deleted. Ask again with your current documents.');
+            $this->markFailed('document_deleted', 'A selected document was deleted or is no longer shared. Ask again with your current documents.');
 
             return;
         }
-        $documents = Document::query()->whereIn('id', $documentIds)->where('user_id', $question->user_id)->get()->keyBy('id');
+        // The asker's own documents and shared ones; a document made private since the
+        // question was asked counts as gone (same code and message: nothing about it leaks).
+        $documents = Document::query()->visibleTo($question->user_id)->whereIn('id', $documentIds)->get()->keyBy('id');
         if ($documents->count() !== count($documentIds)) {
-            $this->markFailed('document_deleted', 'A selected document was deleted. Ask again with your current documents.');
+            $this->markFailed('document_deleted', 'A selected document was deleted or is no longer shared. Ask again with your current documents.');
 
             return;
         }
@@ -143,12 +145,12 @@ class AskQuestion implements ShouldQueue
                 return;  // the user deleted the question meanwhile (or failed() already ran)
             }
 
-            $current = Document::query()->whereIn('id', array_values($idsByUuid))->where('user_id', $userId)
+            $current = Document::query()->visibleTo($userId)->whereIn('id', array_values($idsByUuid))
                 ->lockForUpdate()->pluck('ai_document_id', 'id')->all();
             foreach ($idsByUuid as $uuid => $id) {
                 if (($current[$id] ?? null) !== $uuid) {
                     Log::info('Discarded an answer: a selected document was deleted while answering', ['question_id' => $this->questionId]);
-                    $this->markFailed('document_deleted', 'A selected document was deleted while answering. Ask again with your current documents.');
+                    $this->markFailed('document_deleted', 'A selected document was deleted or stopped being shared while answering. Ask again with your current documents.');
 
                     return;
                 }

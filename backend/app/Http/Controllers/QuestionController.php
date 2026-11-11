@@ -6,6 +6,7 @@ use App\Enums\DocumentStatus;
 use App\Enums\QuestionStatus;
 use App\Http\Resources\QuestionResource;
 use App\Jobs\AskQuestion;
+use App\Models\Document;
 use App\Models\Question;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
@@ -45,8 +46,9 @@ class QuestionController extends Controller
         $user = $request->user();
         $ids = array_map('intval', $data['document_ids']);
 
-        // Ownership: one missing or foreign ID answers the same 404 as everywhere else, and nothing is sent.
-        $documents = $user->documents()->whereIn('id', $ids)->get();
+        // Access: your own documents and every shared one (10b). One missing ID, or someone else's
+        // private document, answers the same 404 as everywhere else, and nothing is stored or sent.
+        $documents = Document::query()->visibleTo($user->id)->whereIn('id', $ids)->get();
         if ($documents->count() !== count($ids)) {
             abort(404);
         }

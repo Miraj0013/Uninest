@@ -47,7 +47,7 @@ Uninest/
 | 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
 | 8. Laravel REST API + AI-service integration | 🟡 8c–8f done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion, queued questions with citations and history (`php artisan queue:work --queue=default,questions --timeout=330`) |
 | 9. React UI (separate Vite app in `frontend/`) | 🟡 9a–9b done: Vite + React 19, Sanctum cookie login (register/login/logout, CSRF, 419 retry, 401 handling), protected pages, health banner; documents: upload with progress, paginated list with live status polling, re-index, download, delete; questions (9c) next |
-| 10. Material sharing | 🟡 10a done: academic catalog (courses, sections, teachers; seeded), material metadata, shared/private visibility, browse and filter API, uploader anonymised on account deletion; questions about shared materials (10b), sharing UI (10c) next |
+| 10. Material sharing | 🟡 10a–10b done (questions may use shared materials): academic catalog (courses, sections, teachers; seeded), material metadata, shared/private visibility, browse and filter API, uploader anonymised on account deletion, questions about shared materials; sharing UI (10c) next |
 | 11. LoRA fine-tuning on Colab | planned |
 | 12. Integration, evaluation, docs | planned |
 

@@ -363,13 +363,13 @@ class DocumentSharingTest extends TestCase
         $this->as($this->bob)->getJson("/api/documents/{$old->id}")->assertNotFound();
     }
 
-    public function test_questions_about_another_students_shared_material_are_not_enabled_yet(): void
+    public function test_questions_may_use_shared_materials_but_never_someone_elses_private_ones(): void
     {
-        $theirs = Document::factory()->ready()->shared()->create(['user_id' => $this->bob->id]);
-        $mine = Document::factory()->ready()->shared()->create(['user_id' => $this->alice->id]);
+        $theirsShared = Document::factory()->ready()->shared()->create(['user_id' => $this->bob->id]);
+        $theirsPrivate = Document::factory()->ready()->create(['user_id' => $this->bob->id]);
 
-        $this->as($this->alice)->postJson('/api/questions', ['document_ids' => [$theirs->id], 'question' => 'Why?'])
-            ->assertNotFound();
-        $this->postJson('/api/questions', ['document_ids' => [$mine->id], 'question' => 'Why?'])->assertStatus(202);
+        $this->as($this->alice)->postJson('/api/questions', ['document_ids' => [$theirsShared->id], 'question' => 'Why?'])
+            ->assertStatus(202);  // 10b: shared materials can be asked about
+        $this->postJson('/api/questions', ['document_ids' => [$theirsPrivate->id], 'question' => 'Why?'])->assertNotFound();
     }
 }

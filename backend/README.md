@@ -8,8 +8,7 @@ React SPA (localhost:5173) ──▶ Laravel API (localhost:8000) ──▶ AI s
 
 Status: **Milestone 10a**: accounts (Sanctum cookies), PDF study materials with an academic catalog (course,
 section, teacher, topic, material type) and shared/private visibility, indexing of every uploaded PDF in the AI
-service, and questions about your own indexed documents, all through a queue worker. Questions about other
-students' shared materials come in 10b.
+service, and questions about your own documents and other students' shared ones (10b), all through a queue worker.
 
 ## Requirements
 
@@ -110,7 +109,7 @@ Every "not found" (unknown ID, another user's document, unknown route) is the sa
 | GET | `/api/documents/{id}/file` | uploader, or anyone if shared | download the PDF (`Content-Disposition: attachment`) · `404` as above |
 | POST | `/api/documents/{id}/reindex` | uploader | `403` for someone else's shared document · `202` document, indexing queued again · `409 "Indexing is already in progress."` (a queued/indexing state unchanged for 10 minutes counts as stuck and may be restarted) · `503` if the queue is unavailable |
 | DELETE | `/api/documents/{id}` | uploader | `204`, row and file removed, AI index removal queued, its passages removed from question history · `403` for someone else's shared document · `404` for someone else's private one |
-| POST | `/api/questions` | logged in | `{document_ids: [1, 2], question, top_k?}` → `202` question (`status: "queued"`) · `404` if any document isn't yours · `409` documents not ready / 2 questions already waiting · `429` more than 10 per minute · `503` busy or queue unavailable |
+| POST | `/api/questions` | logged in | `{document_ids: [1, 2], question, top_k?}` → `202` question (`status: "queued"`) · `404` if any document is missing or someone else's private one · `409` documents not ready / 2 questions already waiting · `429` more than 10 per minute · `503` busy or queue unavailable |
 | GET | `/api/questions` | logged in | your questions, newest first, 20 per page |
 | GET | `/api/questions/{id}` | owner | one question (poll this until `status` is `answered`, `refused` or `failed`) |
 | DELETE | `/api/questions/{id}` | owner | `204`, question, answer and stored passages removed |
@@ -168,12 +167,18 @@ encrypted PDF, invalid PDF, bad configuration) fail at once with the AI service'
 SPA polls `GET /api/questions/{id}`. Asking synchronously isn't possible here: `serve.sh` handles one request at
 a time, and an answer can take minutes on this CPU.
 
-- **Rules:** 1–20 of your own documents (`document_ids`, distinct whole numbers), all `ready` (a ready document
+- **Rules:** 1–20 documents you may use (your own, shared or private, and other students' shared ones; `document_ids`, distinct whole numbers), all `ready` (a ready document
   that is being re-indexed counts; it answers from its previous index). `question` 1–1000 characters, optional
   `top_k` 1–10. At most **2 pending** (`queued`/`answering`) questions per user, enforced under a per-user cache
   lock so simultaneous requests can't exceed it; 10 questions per minute per user.
-- **Ownership:** one missing or foreign document ID → the usual `404 {"message":"Not found."}`; nothing is stored
-  or sent. Only your documents' random AI UUIDs are sent to the AI service; responses never contain them.
+- **Access (10b):** one missing ID, or another student's **private** document → the usual `404 {"message":"Not found."}`;
+  nothing is stored or sent. The `AskQuestion` job checks again before asking the AI service and once more inside the
+  transaction that saves the answer: a document deleted **or made private** in the meantime fails the question with the
+  same `document_deleted` code and message either way (nothing about the private document is revealed), and no answer is
+  saved. Only the documents' random AI UUIDs are sent to the AI service; responses never contain them.
+- **History:** sources and citations always name the original document (its ID, title, file name, page). If a document
+  stops being shared with you after you asked, your history shows it exactly like a deleted one (no name, passages or
+  pages); the stored rows stay, so it reappears if it is shared again. The uploader always sees their own documents.
 - **Status:** `queued` → `answering` → `answered` (answer with valid citations), `refused` (the documents don't
   support an answer: `refusal_reason` is `no_relevant_sources`, `model_refused`, `no_citations` or
   `only_invalid_citations`; a normal result) or `failed` (`error_code` + `error_message`; ask again). No automatic retries.
@@ -302,7 +307,6 @@ no API to change it): `courses` (`code` unique, `title`), `teachers` (`name`, `i
 - **Sharing (10a):** new uploads are shared by default. The 9b web interface does not send `visibility` or catalog fields yet,
   so uploads made through it are shared without a course until 10c adds those fields. Metadata can't be edited after upload,
   the catalog has no admin interface, and search is a simple text match (no ranking).
-- Questions can still only use your own documents; asking about other students' shared materials is Milestone 10b.
 - Shared documents of deleted accounts have no uploader and can't be removed through the API (an admin would delete them).
 - Use `localhost` (not `127.0.0.1`) for both the SPA and the API, or the browser won't send the session cookie.
 - No email verification or password reset yet. Registration reveals whether an email is already taken.

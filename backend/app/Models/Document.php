@@ -7,6 +7,7 @@ use App\Enums\DocumentVisibility;
 use App\Enums\MaterialType;
 use Database\Factories\DocumentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -57,6 +58,16 @@ class Document extends Model
     public function isVisibleTo(User $user): bool
     {
         return $this->isOwnedBy($user) || $this->visibility === DocumentVisibility::Shared;
+    }
+
+    /**
+     * Only documents user $userId may use: their own, and every shared one. The single SQL
+     * version of isVisibleTo(), used by questions (controller, AskQuestion job).
+     */
+    public function scopeVisibleTo(Builder $query, int $userId): Builder
+    {
+        return $query->where(fn (Builder $q) => $q->where('user_id', $userId)
+            ->orWhere('visibility', DocumentVisibility::Shared->value));
     }
 
     public function isOwnedBy(User $user): bool

@@ -10,7 +10,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
  * What the API shows about a question. Built field by field: AI document UUIDs,
  * chunk IDs and raw model output are never stored, so they can't appear here.
  *
- * Deleted documents: their passages are already gone (FK cascade). The document
+ * Deleted documents: their passages are already gone (FK cascade). The same is shown
+ * for a document that is no longer shared with the asker (10b). The document
  * entry shows deleted: true, and citations of their passages show
  * source_deleted: true instead of a page or name. The answer text is kept.
  *
@@ -26,12 +27,19 @@ class QuestionResource extends JsonResource
 
     public function toArray(Request $request): array
     {
-        $documents = $this->questionDocuments->map(fn ($link) => $link->document === null
-            ? ['document_id' => null, 'title' => null, 'original_name' => null, 'deleted' => true]
-            : ['document_id' => $link->document->id, 'title' => $link->document->title,
-                'original_name' => $link->document->original_name, 'deleted' => false]);
+        // A document someone else made private after the question was asked is shown exactly
+        // like a deleted one: no ID, name, passages or pages (10b). The stored rows stay, so
+        // it reappears if it is shared again.
+        $user = $request->user();
+        $usable = fn ($document) => $document !== null && $user !== null && $document->isVisibleTo($user);
 
-        $sourcesByLabel = $this->sources->whereNotNull('label')->keyBy('label');
+        $documents = $this->questionDocuments->map(fn ($link) => $usable($link->document)
+            ? ['document_id' => $link->document->id, 'title' => $link->document->title,
+                'original_name' => $link->document->original_name, 'deleted' => false]
+            : ['document_id' => null, 'title' => null, 'original_name' => null, 'deleted' => true]);
+
+        $sources = $this->sources->filter(fn ($source) => $usable($source->document))->values();
+        $sourcesByLabel = $sources->whereNotNull('label')->keyBy('label');
         $citations = collect($this->cited_labels ?? [])->map(function (string $label) use ($sourcesByLabel) {
             $source = $sourcesByLabel->get($label);
 
@@ -51,7 +59,7 @@ class QuestionResource extends JsonResource
             'refusal_reason' => $this->refusal_reason,
             'citations' => $citations,
             'invalid_citations' => $this->invalid_citations ?? [],
-            'sources' => $this->sources->map(fn ($source) => [
+            'sources' => $sources->map(fn ($source) => [
                 'label' => $source->label,
                 'rank' => $source->rank,
                 ...$this->sourceFields($source),
