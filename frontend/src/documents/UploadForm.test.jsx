@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import UploadForm from './UploadForm.jsx'
 import { MAX_UPLOAD_BYTES } from './status.js'
 import { clearCookies, fakeServer, json, setCookie } from '../test/fakeServer.js'
 import { fakeXhr } from '../test/fakeXhr.js'
-import { makeDocument } from '../test/documents.js'
+import { CATALOG, makeDocument } from '../test/documents.js'
 
 beforeEach(() => {
   clearCookies()
@@ -159,5 +159,93 @@ describe('UploadForm', () => {
 
     expect(await screen.findByText('Upload cancelled.')).toBeTruthy()
     expect(requests[0].xhr.aborted).toBe(true)
+  })
+})
+
+describe('UploadForm: course, section, topic, type and visibility (10c)', () => {
+  const created = makeDocument({ id: 40, course: { id: 1, code: 'CSE 2101', title: 'Data Structures' } })
+
+  it('offers only the chosen course\'s sections, shows the section\'s teacher and sends the details', async () => {
+    const { requests } = fakeXhr(() => ({ status: 201, body: { data: created, meta: { duplicates_in_course: [] } } }))
+    render(<UploadForm catalog={CATALOG} />)
+    expect(screen.getByLabelText('Section').disabled).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: '1' } })
+    const options = within(screen.getByLabelText('Section')).getAllByRole('option').map((o) => o.textContent)
+    expect(options).toEqual(['No section', 'Section A', 'Section B'])
+    fireEvent.change(screen.getByLabelText('Section'), { target: { value: '12' } })
+    expect(screen.getByText('Teacher: Md. Tanvir Hasan')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Lecture / topic'), { target: { value: 'Heaps' } })
+    fireEvent.change(screen.getByLabelText('Material type'), { target: { value: 'handout' } })
+    fillAndSubmit()
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+
+    const body = requests[0].body
+    expect([...body.keys()].sort()).toEqual(['course_id', 'file', 'material_type', 'section_id', 'topic', 'visibility'])
+    expect([body.get('course_id'), body.get('section_id'), body.get('topic'), body.get('material_type'), body.get('visibility')])
+      .toEqual(['1', '12', 'Heaps', 'handout', 'shared'])
+    expect(body.has('teacher_id')).toBe(false)  // Laravel takes it from the section
+  })
+
+  it('is shared by default and can be made private', async () => {
+    const { requests } = fakeXhr(() => ({ status: 201, body: { data: created } }))
+    render(<UploadForm catalog={CATALOG} />)
+    expect(screen.getByLabelText(/Shared: every UniNest student/).checked).toBe(true)
+
+    fireEvent.click(screen.getByLabelText('Private: only you'))
+    fillAndSubmit()
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+
+    expect(requests[0].body.get('visibility')).toBe('private')
+  })
+
+  it('choosing another course clears the section', () => {
+    render(<UploadForm catalog={CATALOG} />)
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('Section'), { target: { value: '11' } })
+
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: '2' } })
+
+    expect(screen.getByLabelText('Section').value).toBe('')
+    expect(screen.queryByText(/Teacher:/)).toBeNull()
+  })
+
+  it('warns about other students\' copies in the course without blocking the upload', async () => {
+    fakeXhr(() => ({ status: 201, body: { data: created, meta: { duplicates_in_course: [3, 5] } } }))
+    const onUploaded = vi.fn()
+    render(<UploadForm catalog={CATALOG} onUploaded={onUploaded} />)
+
+    fillAndSubmit()
+
+    expect(await screen.findByText('Uploaded. Note: 2 other students have already shared this same file in CSE 2101.')).toBeTruthy()
+    expect(onUploaded).toHaveBeenCalledWith(created)
+  })
+
+  it('shows Laravel\'s errors under the course, section, topic and type fields', async () => {
+    fakeXhr(() => ({ status: 422, body: { message: 'Invalid.', errors: {
+      course_id: ['The selected course id is invalid.'],
+      teacher_id: ['This teacher does not teach the selected section.'],
+      topic: ['The topic field must not be greater than 255 characters.'],
+      material_type: ['The selected material type is invalid.'],
+    } } }))
+    render(<UploadForm catalog={CATALOG} />)
+
+    fillAndSubmit()
+
+    expect(await screen.findByText('The selected course id is invalid.')).toBeTruthy()
+    expect(screen.getByText('This teacher does not teach the selected section.')).toBeTruthy()  // under Section
+    expect(screen.getByLabelText('Section').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Lecture / topic').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Material type').getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('still uploads when the catalog could not be loaded', async () => {
+    const { requests } = fakeXhr(() => ({ status: 201, body: { data: created } }))
+    render(<UploadForm catalog={{ courses: [], teachers: [], loading: false, error: new Error('down') }} />)
+    expect(screen.getByText(/Courses could not be loaded: down/)).toBeTruthy()
+
+    fillAndSubmit()
+
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
   })
 })

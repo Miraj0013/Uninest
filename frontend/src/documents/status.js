@@ -3,6 +3,29 @@
  * Document fields are the ones of Laravel's DocumentResource.
  */
 
+/** Laravel's material types (App\Enums\MaterialType), with the words shown to students. */
+export const MATERIAL_TYPES = [
+  { value: 'slides', label: 'Slides' },
+  { value: 'lecture_notes', label: 'Lecture notes' },
+  { value: 'handout', label: 'Handout' },
+  { value: 'study_guide', label: 'Study guide' },
+  { value: 'other', label: 'Other' },
+]
+
+export function materialTypeLabel(value) {
+  return MATERIAL_TYPES.find((type) => type.value === value)?.label ?? value ?? null
+}
+
+/** "CSE 2101 · Section A · Dr. Farhana Rahman" (whatever is known), or null. */
+export function catalogLine(document) {
+  const parts = [
+    document.course && `${document.course.code} ${document.course.title}`,
+    document.section && `Section ${document.section.name}`,
+    document.teacher?.name,
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
 /** Laravel's limit (uninest.max_upload_kb = 20480 KB). Laravel decides; this only saves a pointless upload. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 export const MAX_TITLE_LENGTH = 255

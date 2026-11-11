@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENTS_POLL_MS, nextDocumentsDelay } from './DocumentsPage.jsx'
 import { useSelection } from '../selection/SelectionContext.jsx'
 import { clearCookies, fakeServer, json, setCookie } from '../test/fakeServer.js'
-import { documentsPage, makeDocument } from '../test/documents.js'
+import { catalogRoutes, documentsPage, makeDocument } from '../test/documents.js'
 import { renderApp } from '../test/renderApp.jsx'
 
 const user = { id: 1, name: 'Ada', email: 'ada@example.test' }
@@ -31,7 +31,7 @@ function SelectionProbe({ document }) {
 }
 
 function serve(routes) {
-  return fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, ...routes })
+  return fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, ...catalogRoutes, ...routes })
 }
 
 const row = (name) => screen.getByText(name).closest('li')
@@ -62,7 +62,7 @@ describe('listing and pagination', () => {
 
     renderApp('/')
 
-    expect(await screen.findByText('No documents yet. Upload a PDF to get started.')).toBeTruthy()
+    expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
   })
 
   it('loads the page from the URL and moves with Previous / Next', async () => {
@@ -108,7 +108,7 @@ describe('listing and pagination', () => {
 
     renderApp('/')
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(screen.getByText('Could not load your documents: Service Unavailable')).toBeTruthy()
+    expect(screen.getByText('Could not load materials: Service Unavailable')).toBeTruthy()
 
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(screen.getByText('back.pdf')).toBeTruthy()
@@ -310,7 +310,7 @@ describe('deleting', () => {
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
 
-    expect(await screen.findByText('No documents yet. Upload a PDF to get started.')).toBeTruthy()
+    expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
     expect(screen.getByText('selected: 0')).toBeTruthy()
     expect(calls.find((c) => c.method === 'DELETE').headers['X-XSRF-TOKEN']).toBe('t')
   })
@@ -347,7 +347,7 @@ describe('deleting', () => {
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
 
-    expect(await screen.findByText('No documents yet. Upload a PDF to get started.')).toBeTruthy()
+    expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
     expect(screen.getByText('selected: 0')).toBeTruthy()
   })
 

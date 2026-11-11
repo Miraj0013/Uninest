@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteDocument, downloadDocument, reindexDocument } from '../api/documents.js'
-import { canReindex, displayName, formatBytes, reindexLabel, statusInfo } from './status.js'
+import { canReindex, catalogLine, displayName, formatBytes, materialTypeLabel, reindexLabel, statusInfo } from './status.js'
 import { saveFile } from './saveFile.js'
 
 /**
- * One document with its status and actions. `onChanged` asks the page to reload the list;
+ * One material with its catalog details, uploader or visibility, status and actions.
+ * Download is offered for every listed material (Laravel only lists what you may see);
+ * re-index and delete only for your own (`is_owner`), as Laravel only allows those.
+ * `onChanged` asks the page to reload the list;
  * `onRemoved(id)` tells it the document is gone (deleted here, or already gone: 404).
  */
 export default function DocumentRow({ document, highlighted = false, onChanged, onRemoved }) {
@@ -24,6 +27,9 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
     wasConfirming.current = confirming
   }, [confirming])
   const name = displayName(document)
+  const owner = Boolean(document.is_owner)
+  const catalog = catalogLine(document)
+  const type = materialTypeLabel(document.material_type)
 
   async function act(kind, action) {
     setBusy(kind)
@@ -65,7 +71,19 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
       <div className="doc-main">
         <span className="doc-name">{name}</span>
         {document.title && <span className="muted"> · {document.original_name}</span>}
-        <div className="muted small">{formatBytes(document.size_bytes)}</div>
+        {catalog && <div className="small">{catalog}</div>}
+        {(document.topic || type) && (
+          <div className="small">
+            {type && <span className="chip">{type}</span>}
+            {document.topic && <span> {document.topic}</span>}
+          </div>
+        )}
+        <div className="muted small">
+          {formatBytes(document.size_bytes)}
+          {owner
+            ? <> · <span className={`badge ${document.visibility === 'private' ? 'idle' : 'ok'}`}>{document.visibility === 'private' ? 'Private' : 'Shared'}</span></>
+            : <> · Shared by {document.uploader?.name ?? 'a former student'}</>}
+        </div>
         <div>
           <span className={`badge ${status.tone}`}>{status.label}</span>
           {status.detail && <span className="small"> {status.detail}</span>}
@@ -73,7 +91,7 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
       </div>
 
       <div className="actions">
-        {canReindex(document) && (
+        {owner && canReindex(document) && (
           <button type="button" className="secondary" onClick={reindex} disabled={busy !== null}>
             {busy === 'reindex' ? 'Starting…' : reindexLabel(document)}
           </button>
@@ -81,7 +99,7 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
         <button type="button" className="secondary" onClick={download} disabled={busy !== null}>
           {busy === 'download' ? 'Downloading…' : 'Download'}
         </button>
-        {!confirming && (
+        {owner && !confirming && (
           <button ref={deleteRef} type="button" className="secondary danger" onClick={() => setConfirming(true)} disabled={busy !== null}>
             Delete
           </button>

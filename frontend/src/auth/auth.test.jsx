@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiRequest } from '../api/client.js'
 import { clearCookies, fakeServer, json } from '../test/fakeServer.js'
 import { renderApp } from '../test/renderApp.jsx'
-import { emptyDocuments } from '../test/documents.js'
+import { catalogRoutes, emptyDocuments } from '../test/documents.js'
 
 const user = { id: 1, name: 'Ada', email: 'ada@example.test' }
 const healthy = () => json(200, { status: 'ok', service: 'uninest-backend', database: 'ok', ai_service: 'ok' })
@@ -21,11 +21,11 @@ describe('protected pages and the session', () => {
   })
 
   it('shows the app to a logged-in user, and keeps them away from /login', async () => {
-    fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, 'GET /api/documents': emptyDocuments })
+    fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, 'GET /api/documents': emptyDocuments, ...catalogRoutes })
 
     renderApp('/login')
 
-    expect(await screen.findByRole('heading', { name: 'Your documents' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'My materials' })).toBeTruthy()
     expect(screen.getByText('ada@example.test')).toBeTruthy()
   })
 
@@ -34,10 +34,10 @@ describe('protected pages and the session', () => {
       'GET /api/user': () => json(200, user),
       'GET /api/health': healthy,
       'GET /api/questions': () => json(401, { message: 'Unauthenticated.' }),
-      'GET /api/documents': emptyDocuments,
+      'GET /api/documents': emptyDocuments, ...catalogRoutes,
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Your documents' })
+    await screen.findByRole('heading', { name: 'My materials' })
 
     await act(async () => { await apiRequest('/api/questions').catch(() => {}) })  // e.g. the session expired
 
@@ -49,7 +49,7 @@ describe('protected pages and the session', () => {
       'GET /api/user': () => json(401, { message: 'Unauthenticated.' }),
       'GET /api/health': healthy,
       'POST /api/auth/login': () => json(200, user),
-      'GET /api/documents': emptyDocuments,
+      'GET /api/documents': emptyDocuments, ...catalogRoutes,
     })
     renderApp('/')
     await screen.findByRole('heading', { name: 'Log in' })
@@ -58,7 +58,7 @@ describe('protected pages and the session', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
-    expect(await screen.findByRole('heading', { name: 'Your documents' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'My materials' })).toBeTruthy()
     expect(calls.some((c) => c.path === '/sanctum/csrf-cookie')).toBe(true)
   })
 
@@ -66,11 +66,11 @@ describe('protected pages and the session', () => {
     const { calls } = fakeServer({
       'GET /api/user': () => json(200, user),
       'GET /api/health': healthy,
-      'GET /api/documents': emptyDocuments,
+      'GET /api/documents': emptyDocuments, ...catalogRoutes,
       'POST /api/auth/logout': () => new Response(null, { status: 204 }),
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Your documents' })
+    await screen.findByRole('heading', { name: 'My materials' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
 
@@ -83,11 +83,11 @@ describe('protected pages and the session', () => {
     fakeServer({
       'GET /api/user': () => json(200, user),
       'GET /api/health': healthy,
-      'GET /api/documents': emptyDocuments,
+      'GET /api/documents': emptyDocuments, ...catalogRoutes,
       'POST /api/auth/logout': () => { throw new TypeError('Failed to fetch') },
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Your documents' })
+    await screen.findByRole('heading', { name: 'My materials' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
 
@@ -165,7 +165,7 @@ describe('login and register forms', () => {
       'POST /api/auth/register': () => (++attempt === 1
         ? json(422, { message: 'The email has already been taken.', errors: { email: ['The email has already been taken.'] } })
         : json(201, user)),
-      'GET /api/documents': emptyDocuments,
+      'GET /api/documents': emptyDocuments, ...catalogRoutes,
     })
     renderApp('/register')
     await screen.findByRole('heading', { name: 'Create an account' })
@@ -178,6 +178,6 @@ describe('login and register forms', () => {
     expect(await screen.findByText('The email has already been taken.')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
-    expect(await screen.findByRole('heading', { name: 'Your documents' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'My materials' })).toBeTruthy()
   })
 })

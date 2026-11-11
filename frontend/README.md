@@ -2,9 +2,10 @@
 
 The single-page app for UniNest. It talks only to the Laravel API (`../backend`), never to the AI service.
 
-Status: **Milestone 9b**: register / log in / log out, protected pages, health banner (9a), and document
-management (9b): upload with progress, list with pagination and live status, re-index, download, delete.
-Questions (9c) come next.
+Status: **Milestone 10c**: register / log in / log out, protected pages, health banner (9a), document management
+(9b), and study-material sharing (10c): **My materials** (`/`) and **Explore materials** (`/explore`) with search and
+course / section / teacher / material-type filters, and an upload form with course, section, topic, type and
+visibility. The question-and-answer screens (9c) come next.
 
 ## Requirements
 
@@ -47,6 +48,25 @@ npm test                    # Vitest + Testing Library in jsdom; no server neede
 - `419` (stale CSRF token): it fetches a new cookie and retries the request once.
 - `401` (session expired): the app forgets the user and shows the login page.
 - The session cookie is HttpOnly; no token or password is ever stored in `localStorage`.
+
+## Material sharing (Milestone 10c)
+
+- **Pages:** `/` **My materials** (your uploads, shared or private, plus the upload form) and `/explore` **Explore
+  materials** (everything students have shared, yours included). Both use `documents/MaterialBrowser.jsx`; the main
+  navigation in the header switches between them.
+- **Filters** (`documents/MaterialFilters.jsx`): search (title, file name, topic; applied on submit), course, section
+  (only the chosen course's sections; changing the course clears it), teacher and material type. They live in the URL
+  (`/explore?course_id=1&material_type=slides&page=2`), so pagination, reload and Back keep them. Laravel does the
+  filtering (`GET /api/documents?scope=…&course_id=…`); React only passes the values on.
+- **Catalog:** `hooks/useCatalog.js` loads `GET /api/courses` (with sections and their teachers) and `GET /api/teachers`
+  once per page, for the filters and the upload form. If it fails, materials still list and uploads still work.
+- **Rows** show title, course · section · teacher, material type, topic, and either the uploader ("Shared by …",
+  "a former student" after an account deletion) or, for your own materials, a Shared/Private badge. Download is offered
+  for every listed material; re-index and delete only for your own (`is_owner`), matching Laravel's permissions.
+- **Upload form:** optional course, section (its teacher is shown and filled in by Laravel), lecture/topic, material
+  type, and visibility (**Shared** by default, or **Private**). Laravel's field errors appear under each field. If other
+  students already shared the same file in that course (`meta.duplicates_in_course`), a note says so; the upload is not
+  blocked.
 
 ## Documents page (`/`, Milestone 9b)
 
@@ -99,6 +119,9 @@ src/
   selection/               SelectionContext (selected documents for questions)
   documents/               UploadForm, DocumentRow, status.js (labels, checks), saveFile.js
   components/              Layout, HealthBanner, FormField, ErrorMessage, Pagination
-  pages/                   LoginPage, RegisterPage, DocumentsPage
+  api/catalog.js           GET /api/courses, GET /api/teachers
+  hooks/useCatalog.js      catalog for a page
+  documents/               (10c) MaterialBrowser, MaterialFilters, filters.js (URL <-> filters)
+  pages/                   LoginPage, RegisterPage, DocumentsPage (My materials), ExplorePage
   test/                    fakeServer (fetch), fakeXhr (uploads), documents (fixtures), renderApp, setup
 ```

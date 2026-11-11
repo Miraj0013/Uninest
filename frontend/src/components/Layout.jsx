@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext.jsx'
 import ErrorMessage from './ErrorMessage.jsx'
 import HealthBanner from './HealthBanner.jsx'
@@ -25,6 +26,12 @@ export default function Layout({ children }) {
     <>
       <header className="topbar">
         <span className="brand">UniNest</span>
+        {user && (
+          <nav className="mainnav" aria-label="Main">
+            <NavLink to="/" end>My materials</NavLink>
+            <NavLink to="/explore">Explore materials</NavLink>
+          </nav>
+        )}
         {user && (
           <span className="account">
             <span className="muted">{user.email}</span>

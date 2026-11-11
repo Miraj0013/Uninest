@@ -7,6 +7,14 @@ export function makeDocument(overrides = {}) {
     id,
     title: null,
     original_name: `lecture-${id}.pdf`,
+    course: null,
+    section: null,
+    teacher: null,
+    topic: null,
+    material_type: null,
+    visibility: 'shared',
+    uploader: { name: 'Ada' },
+    is_owner: true,
     mime_type: 'application/pdf',
     size_bytes: 150_000,
     status: 'ready',
@@ -34,3 +42,23 @@ export function documentsPage(documents, { page = 1, lastPage = 1, total = docum
 }
 
 export const emptyDocuments = () => documentsPage([], { total: 0 })
+
+/** GET /api/courses and /api/teachers answers (Laravel's CourseResource / TeacherResource). */
+export const COURSES = [
+  { id: 1, code: 'CSE 2101', title: 'Data Structures', sections: [
+    { id: 11, name: 'A', teacher: { id: 101, name: 'Dr. Farhana Rahman', initials: 'FR' } },
+    { id: 12, name: 'B', teacher: { id: 102, name: 'Md. Tanvir Hasan', initials: 'MTH' } },
+  ] },
+  { id: 2, code: 'CSE 2201', title: 'Algorithms', sections: [
+    { id: 21, name: 'A', teacher: null },
+  ] },
+]
+export const TEACHERS = [
+  { id: 101, name: 'Dr. Farhana Rahman', initials: 'FR' },
+  { id: 102, name: 'Md. Tanvir Hasan', initials: 'MTH' },
+]
+export const CATALOG = { courses: COURSES, teachers: TEACHERS, loading: false, error: null }
+export const catalogRoutes = {
+  'GET /api/courses': () => json(200, { data: COURSES }),
+  'GET /api/teachers': () => json(200, { data: TEACHERS }),
+}

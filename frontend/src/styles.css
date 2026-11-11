@@ -112,3 +112,37 @@ button.secondary.danger { color: var(--error); background: transparent; }
 }
 
 .pagination { display: flex; gap: 0.75rem; align-items: center; justify-content: center; margin-top: 1rem; }
+
+/* Material sharing (Milestone 10c) */
+.topbar { flex-wrap: wrap; }
+.mainnav { display: flex; gap: 0.25rem; flex: 1 1 auto; }
+.mainnav a { padding: 0.35rem 0.75rem; border-radius: 6px; text-decoration: none; color: var(--text); }
+.mainnav a:hover { background: var(--bg); }
+.mainnav a.active { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.page-intro { max-width: 60rem; margin: 0.25rem auto 0; }
+select {
+  padding: 0.5rem 0.6rem; font: inherit; color: inherit; max-width: 100%;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+select[aria-invalid="true"] { border-color: var(--error); }
+input[type="search"] {
+  flex: 1 1 10rem; min-width: 0; padding: 0.5rem 0.6rem; font: inherit; color: inherit;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.filters, .form-grid {
+  display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); align-items: end;
+}
+.filters { margin-bottom: 0.5rem; }
+.filter-search { grid-column: 1 / -1; }
+.filter-clear, .filter-note { grid-column: 1 / -1; margin: 0 0 1rem; }
+.visibility { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem 0; }
+.visibility legend { padding: 0 0.25rem; }
+.visibility .checkbox { margin-bottom: 0.5rem; }
+.chip {
+  display: inline-block; padding: 0 0.45rem; border-radius: 4px; font-size: 0.85rem;
+  background: var(--bg); border: 1px solid var(--border);
+}
+@media (max-width: 40rem) {
+  .card { padding: 1rem; }
+  .doc-row .actions { width: 100%; }
+}
