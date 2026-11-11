@@ -4,6 +4,7 @@ import { listDocuments } from '../api/documents.js'
 import ErrorMessage from '../components/ErrorMessage.jsx'
 import Pagination from '../components/Pagination.jsx'
 import { usePolling } from '../hooks/usePolling.js'
+import SelectionBar from '../selection/SelectionBar.jsx'
 import { useSelection } from '../selection/SelectionContext.jsx'
 import DocumentRow from './DocumentRow.jsx'
 import { hasFilters, readQuery, writeQuery } from './filters.js'
@@ -68,6 +69,7 @@ export default function MaterialBrowser({ scope, catalog, listHeading, emptyText
       <section className="card" aria-labelledby="list-heading">
         <h2 id="list-heading">{listHeading}</h2>
         <MaterialFilters filters={filters} onChange={applyFilters} catalog={catalog} />
+        <SelectionBar />
         <ErrorMessage message={error ? `Could not load materials: ${error.message}` : null} />
         {loading && data === undefined && <p className="muted" role="status">Loading…</p>}
         {data && (

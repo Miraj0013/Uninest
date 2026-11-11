@@ -30,6 +30,7 @@ export default function Layout({ children }) {
           <nav className="mainnav" aria-label="Main">
             <NavLink to="/" end>My materials</NavLink>
             <NavLink to="/explore">Explore materials</NavLink>
+            <NavLink to="/assistant">AI assistant</NavLink>
           </nav>
         )}
         {user && (

@@ -62,6 +62,7 @@ describe('SelectionContext', () => {
     }
     render(<Probe />, { wrapper })
     await screen.findByText('selected 0, user 1')
+    await act(async () => {})  // let the provider's clear-on-user-change effect run first (flaky under load otherwise)
 
     act(() => screen.getByText('select').click())
     expect(screen.getByText('selected 1, user 1')).toBeTruthy()

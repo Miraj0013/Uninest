@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { deleteDocument, downloadDocument, reindexDocument } from '../api/documents.js'
 import { canReindex, catalogLine, displayName, formatBytes, materialTypeLabel, reindexLabel, statusInfo } from './status.js'
 import { saveFile } from './saveFile.js'
+import { useSelection } from '../selection/SelectionContext.jsx'
 
 /**
  * One material with its catalog details, uploader or visibility, status and actions.
@@ -28,6 +29,13 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
   }, [confirming])
   const name = displayName(document)
   const owner = Boolean(document.is_owner)
+  const selection = useSelection()
+  const selected = selection.isSelected(document.id)
+  // Only indexed documents can be asked about (Laravel refuses others with 409). A ready
+  // document that is being re-indexed still answers from its previous index.
+  const askable = document.status === 'ready'
+  const [limitHit, setLimitHit] = useState(false)
+  const toggleSelected = () => setLimitHit(!selection.toggle(document))
   const catalog = catalogLine(document)
   const type = materialTypeLabel(document.material_type)
 
@@ -68,6 +76,11 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
 
   return (
     <li className={`doc-row${highlighted ? ' highlight' : ''}`}>
+      <div className="doc-select">
+        <input type="checkbox" id={`select-${document.id}`} checked={selected} disabled={!askable && !selected}
+          onChange={toggleSelected} aria-describedby={askable ? undefined : `select-${document.id}-why`} />
+        <label htmlFor={`select-${document.id}`} className="visually-hidden">Select “{name}” for the AI assistant</label>
+      </div>
       <div className="doc-main">
         <span className="doc-name">{name}</span>
         {document.title && <span className="muted"> · {document.original_name}</span>}
@@ -126,6 +139,8 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
           </div>
         </div>
       )}
+      {!askable && <span id={`select-${document.id}-why`} className="visually-hidden">Not available for questions until indexing has finished.</span>}
+      {limitHit && <p className="error small" role="alert">You can select at most 20 materials for one question.</p>}
       {error && <p className="error small" role="alert">{error}</p>}
     </li>
   )

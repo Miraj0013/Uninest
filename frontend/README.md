@@ -5,7 +5,8 @@ The single-page app for UniNest. It talks only to the Laravel API (`../backend`)
 Status: **Milestone 10c**: register / log in / log out, protected pages, health banner (9a), document management
 (9b), and study-material sharing (10c): **My materials** (`/`) and **Explore materials** (`/explore`) with search and
 course / section / teacher / material-type filters, and an upload form with course, section, topic, type and
-visibility. The question-and-answer screens (9c) come next.
+visibility. **AI assistant** (9c, `/assistant`): select ready materials (your own and shared ones), ask a question,
+follow it until it is answered, and read the answer with its sources and history.
 
 ## Requirements
 
@@ -48,6 +49,28 @@ npm test                    # Vitest + Testing Library in jsdom; no server neede
 - `419` (stale CSRF token): it fetches a new cookie and retries the request once.
 - `401` (session expired): the app forgets the user and shows the login page.
 - The session cookie is HttpOnly; no token or password is ever stored in `localStorage`.
+
+## AI assistant (Milestone 9c)
+
+- **Choosing materials:** every material row has a checkbox; only `ready` materials can be ticked (a ready material
+  that is being re-indexed counts; queued, indexing and failed ones are disabled). Up to 20, across pages and both
+  lists (`SelectionContext`). A bar shows "n selected for the AI assistant" with a link to `/assistant`.
+- **Asking** (`assistant/AskForm.jsx`): the selected materials as removable chips and a question box (max 1000
+  characters). `POST /api/questions {document_ids, question}` → `202`; the button is disabled while sending, so a
+  double click sends once. Laravel's answers become plain messages: `409` not ready → those materials are removed
+  from the selection; `409` "2 questions waiting", `429`, `503`, network errors → shown as they are; `404` (a material
+  was deleted or is no longer shared) → each selected material is checked with `GET /api/documents/{id}` and the
+  gone ones are removed, without naming them.
+- **Following the answer** (`assistant/QuestionView.jsx`, `?question=ID` in the URL): `GET /api/questions/{id}`
+  through `usePolling` every 2 s, then 5 s after 30 s, then 15 s after 6 minutes with a "taking longer than expected"
+  note; it never stops by itself until `answered`, `refused` or `failed` (or a 404/401).
+- **Answers:** the text is never inserted as HTML (`assistant/citations.js` splits out `[S1]`-style markers, which
+  link to the passage). Sources list document name and page; the passages the assistant was given are in a
+  collapsible list. Removed or no-longer-shared sources show only "source no longer available". Refusals show a hint
+  per `refusal_reason`; failures show Laravel's message and **Ask again** (same question, materials still available).
+  Invented citations and cut-off answers are flagged; the backend's `citation_note` is shown.
+- **History** (`assistant/QuestionHistory.jsx`): `GET /api/questions`, newest first, paginated, refreshed while
+  questions are pending and after an answer arrives; click one to open it.
 
 ## Material sharing (Milestone 10c)
 
@@ -122,6 +145,9 @@ src/
   api/catalog.js           GET /api/courses, GET /api/teachers
   hooks/useCatalog.js      catalog for a page
   documents/               (10c) MaterialBrowser, MaterialFilters, filters.js (URL <-> filters)
-  pages/                   LoginPage, RegisterPage, DocumentsPage (My materials), ExplorePage
+  api/questions.js         ask, get, list questions
+  assistant/               (9c) AskForm, QuestionView, QuestionHistory, citations.js
+  selection/SelectionBar   "n selected for the AI assistant"
+  pages/                   LoginPage, RegisterPage, DocumentsPage (My materials), ExplorePage, AssistantPage
   test/                    fakeServer (fetch), fakeXhr (uploads), documents (fixtures), renderApp, setup
 ```
