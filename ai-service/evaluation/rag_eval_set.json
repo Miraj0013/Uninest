@@ -1,0 +1,82 @@
+{
+  "name": "uninest-rag-eval",
+  "version": 1,
+  "canary": "UNINEST-RAG-EVAL-CANARY-7f3c9a2e-41d8-4b6e-9c05-d2a8e61f0b74",
+  "note": "Evaluation only. Never add these documents or questions to a fine-tuning dataset (grep training data for the canary). All text was written for this evaluation.",
+  "documents": [
+    {
+      "id": "eval-trees",
+      "filename": "trees.pdf",
+      "pages": [
+        "Binary search trees. A binary search tree stores one key in every node. All keys in the left subtree of a node are smaller than the node's key, and all keys in the right subtree are larger. Searching starts at the root and moves left or right after each comparison, so a search costs time proportional to the height of the tree. If keys are inserted in sorted order the tree degenerates into a linked list, and the worst-case search time becomes O(n).",
+        "AVL trees. An AVL tree is a self-balancing binary search tree. Every node stores a balance factor, the height of its left subtree minus the height of its right subtree, and this value must stay -1, 0 or +1. When an insertion or deletion breaks this rule, single or double rotations restore the balance. Because of these rotations the height of an AVL tree stays O(log n), so search, insertion and deletion all take O(log n) time in the worst case.",
+        "Tree traversals. An inorder traversal visits the left subtree, then the node, then the right subtree; on a binary search tree it produces the keys in sorted order. A preorder traversal visits the node before its subtrees and is useful for copying a tree. A postorder traversal visits the node after its subtrees and is used to delete a tree. A level-order traversal visits the nodes level by level and uses a queue."
+      ]
+    },
+    {
+      "id": "eval-hashing",
+      "filename": "hashing.pdf",
+      "pages": [
+        "Hash tables. A hash table stores key-value pairs in an array of m buckets. A hash function maps every key to a bucket index. The load factor is defined as n divided by m, where n is the number of stored keys. With a good hash function and a small load factor, lookup, insertion and deletion take O(1) time on average.",
+        "Collision resolution. A collision happens when two keys hash to the same bucket. Separate chaining keeps a linked list of entries in every bucket. Open addressing stores all entries in the array itself and probes for a free slot. Linear probing checks the next slot one by one, which causes primary clustering: long runs of occupied slots that make later probes slower. Quadratic probing and double hashing reduce clustering; double hashing uses a second hash function to choose the probe step.",
+        "Rehashing. When the load factor grows above a limit, often 0.75, the table is rehashed: a new array of about twice the size is allocated and every key is inserted again using the new table size. A single rehash takes O(n) time and temporarily needs memory for both arrays, but because it happens rarely, insertion still costs O(1) amortized time."
+      ]
+    },
+    {
+      "id": "eval-normalization",
+      "filename": "normalization.pdf",
+      "pages": [
+        "Functional dependencies and first normal form. A functional dependency X -> Y means that the values of attributes X determine the values of attributes Y. Normalization uses functional dependencies to remove redundancy and update anomalies from relations. A relation is in first normal form (1NF) when every attribute holds only atomic values, with no repeating groups or lists inside a single field.",
+        "Second and third normal form. A relation is in second normal form (2NF) when it is in 1NF and no non-key attribute depends on only part of a composite candidate key; such partial dependencies are removed by splitting the relation. A relation is in third normal form (3NF) when it is in 2NF and has no transitive dependency, meaning a non-key attribute must not depend on another non-key attribute.",
+        "Boyce-Codd normal form. A relation is in Boyce-Codd normal form (BCNF) when, for every non-trivial functional dependency X -> Y, the determinant X is a superkey of the relation. BCNF is stricter than 3NF. Decomposing a relation into BCNF is always lossless, but some functional dependencies may no longer be preserved, which is why designers sometimes stop at 3NF."
+      ]
+    },
+    {
+      "id": "eval-sorting",
+      "filename": "sorting.pdf",
+      "pages": [
+        "Merge sort. Merge sort is a divide and conquer algorithm: it splits the array into two halves, sorts each half recursively and merges the sorted halves. It always runs in O(n log n) time, in the best, average and worst case. Merge sort is stable, so equal keys keep their original order, but merging needs O(n) extra memory, so it is not in-place.",
+        "Quicksort. Quicksort chooses a pivot and partitions the array so that smaller elements come before the pivot and larger elements after it, then sorts both parts recursively. Its average running time is O(n log n). When the pivot is always the smallest or largest element, for example choosing the first element on an already sorted array, quicksort degrades to O(n^2). Choosing the pivot at random makes this worst case very unlikely. Quicksort sorts in-place.",
+        "Heap sort. Heap sort first builds a max heap from the array, which takes O(n) time. It then repeatedly swaps the largest element at the root with the last element of the heap, shrinks the heap by one and restores the heap property. The whole sort takes O(n log n) time in every case. Heap sort is in-place but it is not stable."
+      ]
+    }
+  ],
+  "questions": [
+    {"id": "s01", "category": "single", "question": "What is the worst-case search time of an unbalanced binary search tree?", "expected_sources": [{"document": "eval-trees", "page": 1}], "expected_keywords": ["o(n)"]},
+    {"id": "s02", "category": "single", "question": "Which values can the balance factor of an AVL tree node take?", "expected_sources": [{"document": "eval-trees", "page": 2}], "expected_keywords": ["-1", "0", "+1"]},
+    {"id": "s03", "category": "single", "question": "Which traversal lists the keys of a binary search tree in sorted order?", "expected_sources": [{"document": "eval-trees", "page": 3}], "expected_keywords": ["inorder"]},
+    {"id": "s04", "category": "single", "question": "How is the load factor of a hash table defined?", "expected_sources": [{"document": "eval-hashing", "page": 1}], "expected_keywords": ["n", "m"]},
+    {"id": "s05", "category": "single", "question": "What is primary clustering in linear probing?", "expected_sources": [{"document": "eval-hashing", "page": 2}], "expected_keywords": ["occupied"]},
+    {"id": "s06", "category": "single", "question": "When is a hash table rehashed?", "expected_sources": [{"document": "eval-hashing", "page": 3}], "expected_keywords": ["load factor"]},
+    {"id": "s07", "category": "single", "question": "What does first normal form require?", "expected_sources": [{"document": "eval-normalization", "page": 1}], "expected_keywords": ["atomic"]},
+    {"id": "s08", "category": "single", "question": "What is a transitive dependency and which normal form removes it?", "expected_sources": [{"document": "eval-normalization", "page": 2}], "expected_keywords": ["3nf"]},
+    {"id": "s09", "category": "single", "question": "When is a relation in Boyce-Codd normal form?", "expected_sources": [{"document": "eval-normalization", "page": 3}], "expected_keywords": ["superkey"]},
+    {"id": "s10", "category": "single", "question": "Is merge sort a stable sorting algorithm?", "expected_sources": [{"document": "eval-sorting", "page": 1}], "expected_keywords": ["stable"]},
+    {"id": "s11", "category": "single", "question": "When does quicksort reach its quadratic worst case?", "expected_sources": [{"document": "eval-sorting", "page": 2}], "expected_keywords": ["pivot"]},
+    {"id": "s12", "category": "single", "question": "How long does building the max heap take in heap sort?", "expected_sources": [{"document": "eval-sorting", "page": 3}], "expected_keywords": ["o(n)"]},
+
+    {"id": "m01", "category": "multi_passage", "question": "Compare the worst-case search time of a plain binary search tree with that of an AVL tree.", "expected_sources": [{"document": "eval-trees", "page": 1}, {"document": "eval-trees", "page": 2}], "expected_keywords": ["o(n)", "o(log n)"]},
+    {"id": "m02", "category": "multi_passage", "question": "How do collision resolution and rehashing keep hash table operations fast?", "expected_sources": [{"document": "eval-hashing", "page": 2}, {"document": "eval-hashing", "page": 3}], "expected_keywords": ["collision", "rehash"]},
+    {"id": "m03", "category": "multi_passage", "question": "What is the difference between second normal form and Boyce-Codd normal form?", "expected_sources": [{"document": "eval-normalization", "page": 2}, {"document": "eval-normalization", "page": 3}], "expected_keywords": ["partial", "superkey"]},
+    {"id": "m04", "category": "multi_passage", "question": "Which one is in-place, merge sort or heap sort?", "expected_sources": [{"document": "eval-sorting", "page": 1}, {"document": "eval-sorting", "page": 3}], "expected_keywords": ["heap sort"]},
+    {"id": "m05", "category": "multi_passage", "question": "What are the worst-case running times of merge sort and quicksort?", "expected_sources": [{"document": "eval-sorting", "page": 1}, {"document": "eval-sorting", "page": 2}], "expected_keywords": ["o(n log n)", "o(n^2)"]},
+
+    {"id": "d01", "category": "multi_document", "question": "Compare the average lookup time of a hash table with the search time of an AVL tree.", "expected_sources": [{"document": "eval-hashing", "page": 1}, {"document": "eval-trees", "page": 2}], "expected_keywords": ["o(1)", "o(log n)"]},
+    {"id": "d02", "category": "multi_document", "question": "How does the ordering of keys in a max heap used by heap sort differ from the ordering in a binary search tree?", "expected_sources": [{"document": "eval-sorting", "page": 3}, {"document": "eval-trees", "page": 1}], "expected_keywords": ["largest", "left"]},
+    {"id": "d03", "category": "multi_document", "question": "How much extra memory do rehashing a hash table and merge sort need?", "expected_sources": [{"document": "eval-hashing", "page": 3}, {"document": "eval-sorting", "page": 1}], "expected_keywords": ["o(n)"]},
+    {"id": "d04", "category": "multi_document", "question": "Which hashing technique uses a second hash function, and what must a determinant be in BCNF?", "expected_sources": [{"document": "eval-hashing", "page": 2}, {"document": "eval-normalization", "page": 3}], "expected_keywords": ["double hashing", "superkey"]},
+    {"id": "d05", "category": "multi_document", "question": "Which traversal of a tree uses a queue, and which sorting algorithm is not stable?", "expected_sources": [{"document": "eval-trees", "page": 3}, {"document": "eval-sorting", "page": 3}], "expected_keywords": ["level-order", "heap sort"]},
+
+    {"id": "n01", "category": "no_evidence", "question": "How does a red-black tree colour its nodes?", "expected_sources": []},
+    {"id": "n02", "category": "no_evidence", "question": "What is the time complexity of radix sort?", "expected_sources": []},
+    {"id": "n03", "category": "no_evidence", "question": "What is a multivalued dependency in fourth normal form?", "expected_sources": []},
+    {"id": "n04", "category": "no_evidence", "question": "How does cuckoo hashing resolve collisions?", "expected_sources": []},
+    {"id": "n05", "category": "no_evidence", "question": "How is a B+ tree index stored in a database?", "expected_sources": []},
+
+    {"id": "u01", "category": "unrelated", "question": "Who won the football world cup in 1998?", "expected_sources": []},
+    {"id": "u02", "category": "unrelated", "question": "What is the capital city of Australia?", "expected_sources": []},
+    {"id": "u03", "category": "unrelated", "question": "Give me a recipe for chicken biryani.", "expected_sources": []},
+    {"id": "u04", "category": "unrelated", "question": "How do I renew my passport?", "expected_sources": []},
+    {"id": "u05", "category": "unrelated", "question": "What is the boiling point of water at sea level?", "expected_sources": []}
+  ]
+}
