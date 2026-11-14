@@ -17,7 +17,7 @@ from app.rag.answering import (
 )
 from app.rag.indexing import DocumentNotIndexedError, InvalidDocumentIdError, index_document
 from app.rag.llm_client import FakeLLM, LLMReply, LLMTimeoutError, LLMUnavailableError
-from app.rag.prompt import REFUSAL_TEXT, PromptError
+from app.rag.prompt import CONFLICT_PREFIX, PARTIAL_PREFIX, REFUSAL_TEXT, SYSTEM_PROMPT, PromptError
 from app.search.vector_store import VectorStoreError
 from tests.pdf_factory import make_pdf
 
@@ -317,3 +317,42 @@ def test_any_llm_client_object_can_be_used(indexed, model):
 
     assert ask(indexed, model, client).refused is False
     assert client.seen[0]["role"] == "system"
+
+
+# --- 9f: partial, conflicting and refusal-like replies (FakeLLM; says nothing about a real model) ----
+
+def test_the_llm_receives_the_evidence_rules(indexed, model):
+    llm = FakeLLM(replies=["Meiosis produces four genetically different gametes [S1]."])
+    ask(indexed, model, llm)
+    assert llm.calls[0]["messages"][0]["content"] == SYSTEM_PROMPT
+
+
+def test_partial_answer_with_citation_is_kept_unchanged(indexed, model):
+    text = f"Meiosis produces four genetically different gametes [S1]. {PARTIAL_PREFIX} how long meiosis takes."
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+
+    assert (result.refused, result.answer) == (False, text)
+    assert [c.label for c in result.citations] == ["S1"]
+
+
+def test_missing_part_statement_without_any_cited_fact_is_refused(indexed, model):
+    result = ask(indexed, model, FakeLLM(replies=[f"{PARTIAL_PREFIX} how meiosis produces gametes."]))
+
+    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+
+
+def test_conflict_answer_keeps_both_citations(indexed, model, monkeypatch):
+    monkeypatch.setattr(config, "RAG_MIN_SCORE", 0.2)  # let one chunk from each document reach the prompt
+    text = f"{CONFLICT_PREFIX} One source says covalent bonds share electron pairs [S1]; another says meiosis makes gametes [S2]."
+    result = ask(indexed, model, FakeLLM(replies=[text]), question=MULTI_QUESTION, docs=("bio", "chem"), top_k=3)
+
+    assert (result.refused, result.answer) == (False, text)
+    assert sorted(c.label for c in result.citations) == ["S1", "S2"]
+
+
+def test_refusal_followed_by_uncited_outside_knowledge_is_still_refused(indexed, model):
+    text = f"{REFUSAL_TEXT} However, meiosis usually takes several hours."
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+
+    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+    assert result.raw_llm_text == text  # kept for transparency, never shown as the answer
