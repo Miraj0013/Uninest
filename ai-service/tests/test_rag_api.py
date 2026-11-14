@@ -199,6 +199,10 @@ def test_insufficient_evidence_refuses_without_llm_call(llm):
     ("Meiosis produces gametes [S7].", "only_invalid_citations", ["S7"]),
     ("Meiosis produces gametes.", "no_citations", []),
     (REFUSAL_TEXT, "model_refused", []),
+    # 9g: a reply that starts with the refusal sentence is a refusal even with a citation after it.
+    (f"{REFUSAL_TEXT} However, meiosis produces gametes [S1].", "model_refused", []),
+    ("I don’t know based on the provided documents. Meiosis produces gametes [S1].", "model_refused", []),
+    ("", "no_citations", []),
 ])
 def test_refusals_are_200_with_reason(llm, reply, reason, invalid):
     upload()
@@ -208,6 +212,7 @@ def test_refusals_are_200_with_reason(llm, reply, reason, invalid):
 
     assert (body["refused"], body["refusal_reason"], body["answer"]) == (True, reason, REFUSAL_TEXT)
     assert body["invalid_citations"] == invalid and body["raw_llm_text"] == reply
+    assert body["citations"] == []  # nothing from a refused reply is presented as cited
 
 
 def test_mixed_citations_are_reported(llm):

@@ -80,11 +80,27 @@ class RAGAnswer:
     llm_reply: LLMReply | None = None
 
 
-def _is_refusal(text: str) -> bool:
-    def normalize(value: str) -> str:
-        return " ".join(value.strip().strip("\"'“”‘’").split()).rstrip(".").casefold()
+def _normalize_reply(value: str) -> str:
+    """Lower-case, single spaces, straight apostrophes, no surrounding quotes."""
+    value = value.replace("’", "'").replace("‘", "'")
+    return " ".join(value.strip().strip("\"'“”").split()).casefold()
 
-    return normalize(text) == normalize(REFUSAL_TEXT)
+
+_REFUSAL_NORMALIZED = _normalize_reply(REFUSAL_TEXT).rstrip(".")
+
+
+def _is_refusal(text: str) -> bool:
+    """True for the refusal sentence, also when the reply only STARTS with it (9g).
+
+    A reply like "I don't know based on the provided documents. However, X [S1]." contradicts
+    itself; the extra text is withheld (still in raw_llm_text). The sentence later in a reply,
+    after a cited part, is left alone so partial answers keep working.
+    """
+    reply = _normalize_reply(text)
+    if not reply.startswith(_REFUSAL_NORMALIZED):
+        return False
+    rest = reply[len(_REFUSAL_NORMALIZED):]
+    return rest == "" or not (rest[0].isalnum() or rest[0] == "_")  # "documents." / "documents, but" / not "documentsX"
 
 
 def _retrieve(document_ids: list[str], question: str, top_k: int | None, model: Any | None,

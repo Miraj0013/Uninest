@@ -354,5 +354,71 @@ def test_refusal_followed_by_uncited_outside_knowledge_is_still_refused(indexed,
     text = f"{REFUSAL_TEXT} However, meiosis usually takes several hours."
     result = ask(indexed, model, FakeLLM(replies=[text]))
 
-    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+    # 9g: recognised as the model's refusal (before 9g: refused as no_citations).
+    assert (result.refused, result.refusal_reason, result.answer) == (True, MODEL_REFUSED, REFUSAL_TEXT)
     assert result.raw_llm_text == text  # kept for transparency, never shown as the answer
+
+
+# --- 9g: response validation (FakeLLM; label checks only, never semantic support) ---------------
+
+@pytest.mark.parametrize("text", [
+    f"{REFUSAL_TEXT} However, meiosis produces four genetically different gametes [S1].",  # cited extra text
+    f"{REFUSAL_TEXT.rstrip('.')}, but [S1] says meiosis produces gametes.",
+    f"{REFUSAL_TEXT}\n\nMeiosis produces gametes [S1].",
+    "I don’t know based on the provided documents. Meiosis produces gametes [S1].",  # curly apostrophe
+    f'"{REFUSAL_TEXT}" Meiosis produces gametes [S1].',
+])
+def test_reply_starting_with_the_refusal_is_refused_even_with_citations(indexed, model, text):
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+
+    assert (result.refused, result.refusal_reason, result.answer) == (True, MODEL_REFUSED, REFUSAL_TEXT)
+    assert result.citations == [] and result.invalid_citations == []
+    assert result.raw_llm_text == text
+
+
+def test_curly_apostrophe_exact_refusal_is_model_refused(indexed, model):
+    result = ask(indexed, model, FakeLLM(replies=["I don’t know based on the provided documents."]))
+    assert (result.refused, result.refusal_reason) == (True, MODEL_REFUSED)
+
+
+def test_refusal_words_glued_to_more_letters_are_not_a_refusal(indexed, model):
+    text = f"{REFUSAL_TEXT.rstrip('.')}ation is not a word, but meiosis produces gametes [S1]."
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+    assert result.refused is False and [c.label for c in result.citations] == ["S1"]
+
+
+def test_refusal_sentence_after_a_cited_part_keeps_the_partial_answer(indexed, model):
+    text = f"Meiosis produces four genetically different gametes [S1]. {REFUSAL_TEXT}"
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+
+    assert (result.refused, result.answer) == (False, text)
+    assert [c.label for c in result.citations] == ["S1"]
+
+
+@pytest.mark.parametrize("text", [
+    "Meiosis produces gametes (S1).", "Meiosis produces gametes [Source 1].", "Meiosis produces gametes S1.",
+    "Meiosis produces gametes [S 1].", "Meiosis produces gametes [1].", "Meiosis produces gametes [S1",
+])
+def test_malformed_citations_do_not_count(indexed, model, text):
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+
+
+@pytest.mark.parametrize("text", ["Meiosis produces gametes [S0].", "Meiosis produces gametes [S9]; see [s12]."])
+def test_only_unknown_labels_are_refused(indexed, model, text):
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+    assert (result.refused, result.refusal_reason) == (True, ONLY_INVALID_CITATIONS)
+    assert result.citations == [] and result.invalid_citations
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\n", "[]", "..."])
+def test_empty_or_contentless_replies_are_refused(indexed, model, text):
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+
+
+def test_partial_and_conflict_openings_are_not_mistaken_for_refusals(indexed, model):
+    for text in (f"{PARTIAL_PREFIX} the duration. Meiosis produces gametes [S1].",
+                 f"{CONFLICT_PREFIX} Meiosis produces gametes [S1]."):
+        result = ask(indexed, model, FakeLLM(replies=[text]))
+        assert (result.refused, result.answer) == (False, text)

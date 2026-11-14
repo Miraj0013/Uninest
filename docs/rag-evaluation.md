@@ -191,8 +191,7 @@ How the four cases end up (unchanged `answering.py` logic):
   refusal rates next to no-evidence refusal rates.
 - Partial and conflict answers are not flagged in the API (no schema change). The fixed openings are plain text, so a
   later milestone could detect them if real runs show they are used.
-- A reply that starts with the refusal sentence but adds **cited** text is treated as an answer. The prompt forbids this,
-  but the code does not enforce it. Revisit if real runs show it happening.
+- ~~A reply that starts with the refusal sentence but adds **cited** text is treated as an answer.~~ Fixed in 9g (below).
 - The 9e mock-LLM numbers are unchanged: the mock does not read the rules.
 
 ### Next step
@@ -200,3 +199,43 @@ How the four cases end up (unchanged `answering.py` logic):
 After the cooling repair: `uv run python -m evaluation.rag_eval --llm real --limit 5`, then the full set, with the 0.30
 threshold unchanged. Compare refusal correctness on `no_evidence` (baseline 0/5 by threshold) with answerable refusals.
 Only then consider a re-ranker or a refusal check in code, one change at a time.
+
+## 9g: Response validation (2026-11-14)
+
+Review of how `answering.py` and `llm_client.py` treat model replies (FakeLLM / stubbed HTTP tests only, no inference):
+
+| Reply | Before 9g | After 9g |
+|---|---|---|
+| Exact refusal (any case, quotes, spacing) | refused `model_refused` | same |
+| Refusal sentence + extra text **without** citation | refused `no_citations` | refused `model_refused` |
+| Refusal sentence + extra text **with** a valid citation | **answered** (self-contradicting text shown) | refused `model_refused` |
+| Refusal with a curly apostrophe (`don’t`), with or without citation | `no_citations` / **answered** | refused `model_refused` |
+| Cited part, then the refusal sentence (a partial answer) | answered | same (kept) |
+| Partial ("The provided documents do not cover …") / conflict ("The sources disagree.") with valid citations | answered | same |
+| No citation, or malformed: `(S1)`, `[Source 1]`, `S1`, `[S 1]`, `[1]`, `[S1` | refused `no_citations` | same |
+| Only unknown labels (`[S0]`, `[S9]`) | refused `only_invalid_citations` | same |
+| Empty / whitespace / `[]` / `...` | refused `no_citations` | same |
+| Non-JSON, missing `choices`/content, non-text content | `LLMResponseError` → 502 | same |
+
+**Change (smallest safe fix):** `_is_refusal` now also accepts a reply that **starts with** the refusal sentence
+(after a word boundary, so "documentsX" doesn't count) and treats `’`/`‘` as `'`. The extra text is withheld from
+`answer` and `citations`, and stays only in `raw_llm_text` (which Laravel never stores). The refusal reason is the existing
+`model_refused`: no API or schema change, and it is one of Laravel's four allowed reasons (`AnswerTranslator::REFUSAL_REASONS`).
+The refusal sentence later in a reply is deliberately ignored, so partial answers that start with a cited part survive.
+
+**Trade-off:** a model that opens with the refusal and then gives a genuinely supported, cited partial answer now loses
+that partial answer. That is the conservative choice: the user sees one clear refusal instead of contradictory text, and
+the prompt already tells the model to put the cited part first.
+
+**Tests:** `test_rag_answering.py` (prefix refusals with citations, newline, quotes, curly apostrophe; the word boundary;
+refusal after a cited part kept; malformed citations; unknown labels only; empty replies; partial and conflict openings
+not mistaken for refusals); `test_rag_api.py` (the same through `/rag/ask`: 200, unchanged JSON shape, empty
+`citations`). Reverting to exact-only matching makes 8 tests fail.
+
+**Limitations:**
+- Citations are still checked as **labels only**: whether `[S1]` really supports a sentence is not verified, and no text
+  matching was added on purpose.
+- Partial and conflict answers are recognised only by the prompt's convention and are not flagged in the API.
+- A model that refuses in other words ("The sources don't say") without citing anything is refused as `no_citations`. With a
+  citation it is answered; only real-model runs will show how often that happens.
+- Nothing here measures real-model behaviour. The next step is unchanged: the real `--llm real` run after the cooling repair.
