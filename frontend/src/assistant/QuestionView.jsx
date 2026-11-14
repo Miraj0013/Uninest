@@ -73,11 +73,11 @@ export default function QuestionView({ id, onFinished, onAskAgain }) {
 
       {isFinished(question) && question.sources.length > 0 && (
         <details className="sources">
-          <summary>Passages the assistant was given ({question.sources.length})</summary>
+          <summary>Passages found in the selected materials ({question.sources.length})</summary>
           <ol>
             {question.sources.map((s) => (
               <li key={`${s.rank}-${s.label}`} id={s.label ? sourceId(id, s.label) : undefined}>
-                <strong>{s.label ?? 'Not used'}</strong> {documentName(s)}, page {s.page_number}
+                <strong>{s.label ?? 'Not shown to the assistant'}</strong> {documentName(s)}, page {s.page_number}
                 <blockquote>{s.text}</blockquote>
               </li>
             ))}

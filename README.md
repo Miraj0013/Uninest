@@ -4,6 +4,8 @@ AI-powered academic assistant for university students: upload academic documents
 
 **All AI inference runs locally** using open-weight models. No external AI APIs (OpenAI, Claude, etc.) are used by the application.
 
+**Start here:** [`docs/running-uninest.md`](docs/running-uninest.md): setup, starting all services, a student guide, a demo checklist and known limitations.
+
 ## Architecture
 
 ```
@@ -27,7 +29,7 @@ Uninest/
 ├── backend/        Laravel 13 REST API (auth, PDF documents; start with backend/serve.sh; see backend/README.md)
 ├── frontend/       React + Vite SPA (start with npm run dev; see frontend/README.md)
 ├── notebooks/      Colab training notebooks (not started)
-├── docs/           llm-benchmark.md, api-integration.md (Laravel/React integration guide)
+├── docs/           running-uninest.md (start + demo), api-integration.md, rag-evaluation.md, llm-benchmark.md
 ├── scripts/        LLM benchmark + thermal guard, rag_mock_server.py (fake-AI server for development)
 ├── models/         local model files (git-ignored)
 ├── tools/          prebuilt llama.cpp binaries (git-ignored)
@@ -44,19 +46,19 @@ Uninest/
 | 4. Text embeddings (local MiniLM, CPU) | ✅ done, tested |
 | 5. FAISS vector search (save/load) | ✅ done, tested |
 | 6. Local LLM selection + CPU benchmark (Qwen2.5-1.5B, llama.cpp) | ✅ done; 0.5B comparison blocked by laptop thermals (see `docs/llm-benchmark.md`) |
-| 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | 🟡 7a–7d done and tested with fake LLM; real-model check (7e) waits for cooling repair |
-| 8. Laravel REST API + AI-service integration | 🟡 8c–8f done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion, queued questions with citations and history (`php artisan queue:work --queue=default,questions --timeout=330`) |
-| 9. React UI (separate Vite app in `frontend/`) | 🟡 9a–9c done: Vite + React 19, Sanctum cookie login (register/login/logout, CSRF, 419 retry, 401 handling), protected pages, health banner; documents: upload with progress, paginated list with live status polling, re-index, download, delete; AI assistant: select ready materials (own and shared), ask, polled answers with page citations, history |
+| 7. RAG pipeline: indexing, grounded answers with page citations, `/rag` endpoints | ✅ done; verified end to end with the fine-tuned model (thermally limited, see `docs/running-uninest.md`) |
+| 8. Laravel REST API + AI-service integration | ✅ 8c–8f done: Laravel 13, SQLite, Sanctum SPA auth (register/login/logout), private PDF documents (upload ≤ 20 MiB, list, view, download, delete, duplicate check), queued AI indexing / re-indexing / index deletion, queued questions with citations and history (`php artisan queue:work --queue=default,questions --timeout=330`) |
+| 9. React UI (separate Vite app in `frontend/`) | ✅ 9a–9c done: Vite + React 19, Sanctum cookie login (register/login/logout, CSRF, 419 retry, 401 handling), protected pages, health banner; documents: upload with progress, paginated list with live status polling, re-index, download, delete; AI assistant: select ready materials (own and shared), ask, polled answers with page citations, history |
 | 10. Material sharing | ✅ 10a–10c done: academic catalog (courses, sections, teachers; seeded), material metadata, shared/private visibility, browse and filter API, uploader anonymised on account deletion, questions about shared materials (10b), sharing UI with My materials / Explore, filters and catalog upload fields (10c) |
-| 11. LoRA fine-tuning on Colab | planned |
-| 12. Integration, evaluation, docs | planned |
+| 11. LoRA fine-tuning on Colab | ✅ done outside this repo; fine-tuned GGUF in `models/finetuned/` (git-ignored) |
+| 12. Integration, evaluation, docs | ✅ end-to-end verified in a real browser; run and demo guide: [`docs/running-uninest.md`](docs/running-uninest.md); evaluation: `docs/rag-evaluation.md` |
 
 ## Prerequisites
 
 - Python 3.12
 - [uv](https://docs.astral.sh/uv/) (Python package/environment manager). Check with `uv --version`.
 - Backend: PHP 8.3 (`cli`, `mbstring`, `xml`, `curl`, `sqlite3`, `zip`, `bcmath`, `intl`) and Composer 2. Setup and commands: [`backend/README.md`](backend/README.md).
-- Frontend (later): Node.js 20+.
+- Frontend: Node.js 20+.
 
 ## AI service: install
 

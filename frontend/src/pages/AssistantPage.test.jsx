@@ -215,6 +215,16 @@ describe('answers, refusals, failures and history', () => {
     expect(screen.getByText(/Nothing in the selected materials was close enough/)).toBeTruthy()
   })
 
+  it('does not claim the assistant saw passages it was never given', async () => {
+    const weak = { label: null, rank: 1, document_id: 7, title: 'Biology week 1', original_name: 'bio.pdf', page_number: 2, chunk_index: 0, score: 0.1, above_min_score: false, text: 'Unrelated passage.' }
+    serve({ 'GET /api/questions/50': () => json(200, { data: question({ status: 'refused', refused: true, refusal_reason: 'no_relevant_sources', answer: "I don't know based on the provided documents.", sources: [weak] }) }) })
+    renderApp('/assistant?question=50')
+
+    expect(await screen.findByText('Passages found in the selected materials (1)')).toBeTruthy()
+    expect(screen.getByText('Not shown to the assistant')).toBeTruthy()
+    expect(screen.queryByText(/assistant was given/)).toBeNull()
+  })
+
   it('shows a failure and lets you ask again with the materials that are still available', async () => {
     serve({ 'GET /api/questions/50': () => json(200, { data: question({
       status: 'failed', error_code: 'llm_unavailable', error_message: 'The assistant is offline or busy. Please try again shortly.',
@@ -243,7 +253,7 @@ describe('answers, refusals, failures and history', () => {
     expect(screen.getByText('a material that is no longer available')).toBeTruthy()
     expect(screen.getByText('Some sources are no longer available to you.')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'S1' })).toBeNull()
-    expect(screen.queryByText(/Passages the assistant was given/)).toBeNull()
+    expect(screen.queryByText(/Passages found in the selected materials/)).toBeNull()
   })
 
   it('never renders the answer as HTML and warns about invented citations', async () => {
