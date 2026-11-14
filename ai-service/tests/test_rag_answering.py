@@ -17,7 +17,7 @@ from app.rag.answering import (
 )
 from app.rag.indexing import DocumentNotIndexedError, InvalidDocumentIdError, index_document
 from app.rag.llm_client import FakeLLM, LLMReply, LLMTimeoutError, LLMUnavailableError
-from app.rag.prompt import CONFLICT_PREFIX, PARTIAL_PREFIX, REFUSAL_TEXT, SYSTEM_PROMPT, PromptError
+from app.rag.prompt import CONFLICT_PREFIX, INCONSISTENCY_PREFIX, PARTIAL_PREFIX, REFUSAL_TEXT, SYSTEM_PROMPT, PromptError
 from app.search.vector_store import VectorStoreError
 from tests.pdf_factory import make_pdf
 
@@ -350,6 +350,21 @@ def test_conflict_answer_keeps_both_citations(indexed, model, monkeypatch):
     assert sorted(c.label for c in result.citations) == ["S1", "S2"]
 
 
+def test_inconsistency_answer_with_citations_is_kept_unchanged(indexed, model):
+    text = (f"{INCONSISTENCY_PREFIX} One passage says meiosis produces four gametes [S1]; "
+            "another passage of the same file gives a different number [S1].")
+    result = ask(indexed, model, FakeLLM(replies=[text]))
+
+    assert (result.refused, result.answer) == (False, text)
+    assert [c.label for c in result.citations] == ["S1"]
+
+
+def test_inconsistency_statement_without_any_citation_is_refused(indexed, model):
+    result = ask(indexed, model, FakeLLM(replies=[f"{INCONSISTENCY_PREFIX} The formula does not match the values."]))
+
+    assert (result.refused, result.refusal_reason, result.answer) == (True, NO_CITATIONS, REFUSAL_TEXT)
+
+
 def test_refusal_followed_by_uncited_outside_knowledge_is_still_refused(indexed, model):
     text = f"{REFUSAL_TEXT} However, meiosis usually takes several hours."
     result = ask(indexed, model, FakeLLM(replies=[text]))
@@ -419,6 +434,7 @@ def test_empty_or_contentless_replies_are_refused(indexed, model, text):
 
 def test_partial_and_conflict_openings_are_not_mistaken_for_refusals(indexed, model):
     for text in (f"{PARTIAL_PREFIX} the duration. Meiosis produces gametes [S1].",
-                 f"{CONFLICT_PREFIX} Meiosis produces gametes [S1]."):
+                 f"{CONFLICT_PREFIX} Meiosis produces gametes [S1].",
+                 f"{INCONSISTENCY_PREFIX} Meiosis produces gametes [S1]."):
         result = ask(indexed, model, FakeLLM(replies=[text]))
         assert (result.refused, result.answer) == (False, text)
