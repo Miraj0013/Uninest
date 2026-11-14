@@ -9,9 +9,11 @@ Two separate stages, never mixed in one number:
 2. Generation (--llm mock|real): the full answer_question pipeline.
    - mock: a fake LLM that quotes and cites the best source. It checks the pipeline's
      refusal and citation logic only; its "answers" say nothing about answer quality.
-   - real: the running llama-server at AI_LLM_URL. This script never starts it. Start it
-     yourself under the thermal guard rules (docs/llm-benchmark.md). Before every question
-     the CPU package temperature must be below --max-start-temp, otherwise the run stops.
+   - real: only through scripts/rag_eval_guarded.py, which runs llama-server and this script
+     inside the unchanged thermal guard (abort at 95 °C / sustained throttling kills both).
+     This script never starts llama-server and refuses --llm real outside the guard. Every
+     question waits until the CPU is below --max-start-temp (65 °C); results are rewritten
+     after every question, and LLM errors/timeouts are recorded per question.
 
 Every question selects all evaluation documents, like a student selecting all their
 materials. Each evaluation page fits in one chunk, so "source" means (document, page).
@@ -19,7 +21,7 @@ materials. Each evaluation page fits in one chunk, so "source" means (document, 
 Run from ai-service/:
     uv run python -m evaluation.rag_eval                      # retrieval, real MiniLM
     uv run python -m evaluation.rag_eval --llm mock           # + mock generation
-    uv run python -m evaluation.rag_eval --llm real --limit 3 # + real LLM (see above)
+    python3 ../scripts/rag_eval_guarded.py ../data/eval/<run> --smoke  # real LLM, 1 question per category
     ... --out ../data/eval/results.json                       # save full results (git-ignored)
 """
 
@@ -28,20 +30,22 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import statistics
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pymupdf
 
 from app import config
 from app.rag import answering
 from app.rag.indexing import index_document
-from app.rag.llm_client import LLMReply
+from app.rag.llm_client import LLMError, LLMReply
+from app.rag.prompt import SYSTEM_PROMPT
 
 DATASET = Path(__file__).with_name("rag_eval_set.json")
 CATEGORIES = ("single", "multi_passage", "multi_document", "no_evidence", "unrelated")
@@ -245,37 +249,109 @@ def cpu_package_temp() -> float | None:
     return None
 
 
+GUARD_ENV = "UNINEST_THERMAL_GUARD"  # set only by scripts/rag_eval_guarded.py (the guard's process group)
+STOP_ERRORS = {"llm_unavailable", "llm_config_error"}  # the server is gone or misconfigured: stop, don't keep failing
+
+
+def select_questions(questions: list[dict], per_category: int | None = None, limit: int | None = None) -> list[dict]:
+    """The first `per_category` questions of every category (dataset order), then the first `limit` of those."""
+    if per_category is not None:
+        counts: dict[str, int] = {}
+        picked = []
+        for q in questions:
+            if counts.get(q["category"], 0) < per_category:
+                picked.append(q)
+                counts[q["category"]] = counts.get(q["category"], 0) + 1
+        questions = picked
+    return list(questions)[:limit]
+
+
+def wait_until_cool(limit_c: float, timeout_s: float, poll_s: float = 5.0) -> float | None:
+    """Wait until the CPU package is below `limit_c`. Returns the temperature, or None on timeout/unreadable."""
+    start = time.monotonic()
+    while True:
+        temp = cpu_package_temp()
+        if temp is None:
+            return None
+        if temp < limit_c:
+            return temp
+        if time.monotonic() - start >= timeout_s:
+            return None
+        time.sleep(poll_s)
+
+
 def run_generation(data: dict, llm: Any, index_root: Path, model: Any | None = None, limit: int | None = None,
-                   max_start_temp: float | None = None, pause_s: float = 0.0, score_answers: bool = True) -> list[dict]:
+                   max_start_temp: float | None = None, pause_s: float = 0.0, score_answers: bool = True,
+                   questions: list[dict] | None = None, cool_timeout_s: float = 1800.0,
+                   on_row: Callable[[list[dict]], None] | None = None) -> list[dict]:
+    """Answer each question. With `max_start_temp`, every question starts only below that CPU temperature
+    (waiting up to `cool_timeout_s`); otherwise the run stops. LLM errors are recorded per question;
+    `llm_unavailable`/`llm_config_error` stop the run. `on_row(rows)` is called after every question."""
     doc_ids = [d["id"] for d in data["documents"]]
-    rows = []
-    for q in data["questions"][:limit]:
+    rows: list[dict] = []
+    for q in (data["questions"] if questions is None else questions)[:limit]:
+        temp = None
         if max_start_temp is not None:
-            temp = cpu_package_temp()
-            if temp is None or temp >= max_start_temp:
-                print(f"STOP: CPU package temperature {temp} °C is not below {max_start_temp} °C", file=sys.stderr)
+            temp = wait_until_cool(max_start_temp, cool_timeout_s)
+            if temp is None:
+                print(f"STOP: CPU package not below {max_start_temp} °C within {cool_timeout_s:.0f} s (or unreadable)",
+                      file=sys.stderr)
                 break
-        answer = answering.answer_question(doc_ids, q["question"], llm, model=model, index_root=index_root)
-        rows.append({"id": q["id"], "category": q["category"], **generation_metrics(answer, q, score_answers)})
+        row = {"id": q["id"], "category": q["category"], "start_temp_c": temp, "error": None}
+        try:
+            answer = answering.answer_question(doc_ids, q["question"], llm, model=model, index_root=index_root)
+            row.update(generation_metrics(answer, q, score_answers))
+        except LLMError as exc:
+            row["error"] = getattr(exc, "code", "llm_error")
+        rows.append(row)
+        if on_row:
+            on_row(rows)
+        if row["error"] in STOP_ERRORS:
+            print(f"STOP: {row['error']} at {q['id']}", file=sys.stderr)
+            break
         if pause_s:
             time.sleep(pause_s)
     return rows
 
 
 def summarize_generation(rows: list[dict]) -> dict:
+    """Rates are over completed questions (no error); errors and timeouts are counted separately.
+
+    answerable_correct = answered (not refused), cites an expected page, no unknown labels. It is a
+    reference check, not proof that the answer is right (citations never prove support).
+    """
     summary = {}
-    for category in (*CATEGORIES, "all"):
-        group = [r for r in rows if category in ("all", r["category"])]
-        if group:
-            summary[category] = {
-                "n": len(group),
-                "refusal_correct": _mean([r["refusal_correct"] for r in group]),
-                "llm_called": _mean([r["llm_called"] for r in group]),
-                "cites_expected_source": _mean([r["cites_expected_source"] for r in group]),
-                "invalid_citations": sum(r["invalid_citation_count"] for r in group),
-                "keyword_coverage": _mean([r["keyword_coverage"] for r in group]),
-            }
+    for category in (*CATEGORIES, "answerable", "should_refuse", "all"):
+        group = [r for r in rows if category in ("all", r["category"])
+                 or (category == "answerable" and r["category"] not in REFUSE_CATEGORIES)
+                 or (category == "should_refuse" and r["category"] in REFUSE_CATEGORIES)]
+        if not group:
+            continue
+        done = [r for r in group if r["error"] is None]
+        answered = [r for r in done if not r["refused"]]
+        summary[category] = {
+            "n": len(group),
+            "completed": len(done),
+            "errors": len(group) - len(done),
+            "timeouts": sum(r["error"] == "llm_timeout" for r in group),
+            "refusal_correct": _mean([r["refusal_correct"] for r in done]),
+            "answerable_correct": _mean([not r["refused"] and bool(r["cites_expected_source"]) and r["invalid_citation_count"] == 0
+                                         for r in done if r["category"] not in REFUSE_CATEGORIES]),
+            "citation_valid": _mean([r["invalid_citation_count"] == 0 for r in answered]),
+            "llm_called": _mean([r["llm_called"] for r in done]),
+            "cites_expected_source": _mean([r["cites_expected_source"] for r in done]),
+            "invalid_citations": sum(r["invalid_citation_count"] for r in done),
+            "keyword_coverage": _mean([r["keyword_coverage"] for r in done]),
+        }
     return summary
+
+
+def write_results(path: Path, results: dict) -> None:
+    """Write atomically, so a thermal abort mid-run leaves the last complete file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 # ---------------------------------------------------------------- report
@@ -287,20 +363,40 @@ def _table(summary: dict, columns: list[str]) -> str:
     return "\n".join(lines)
 
 
+GENERATION_COLUMNS = ["n", "completed", "errors", "timeouts", "refusal_correct", "answerable_correct", "citation_valid",
+                      "cites_expected_source", "invalid_citations", "keyword_coverage"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="UniNest RAG evaluation (see module docstring).")
     parser.add_argument("--llm", choices=["none", "mock", "real"], default="none")
-    parser.add_argument("--limit", type=int, help="generation: only the first N questions")
-    parser.add_argument("--max-start-temp", type=float, default=65.0, help="real LLM: required CPU temp before each question")
-    parser.add_argument("--pause", type=float, default=20.0, help="real LLM: cool-down seconds between questions")
-    parser.add_argument("--out", type=Path, help="write full JSON results here")
+    parser.add_argument("--per-category", type=int, help="generation: only the first N questions of each category")
+    parser.add_argument("--limit", type=int, help="generation: only the first N selected questions")
+    parser.add_argument("--max-start-temp", type=float, default=65.0, help="real LLM: CPU must be below this before each question")
+    parser.add_argument("--cool-timeout", type=float, default=1800.0, help="real LLM: max seconds to wait for that; then stop")
+    parser.add_argument("--pause", type=float, default=20.0, help="real LLM: minimum seconds between questions")
+    parser.add_argument("--out", type=Path, help="write full JSON results here (rewritten after every real-LLM question)")
     args = parser.parse_args(argv)
+
+    if args.llm == "real":
+        # Checked before loading anything: real inference only inside the thermal guard's process group.
+        if os.environ.get(GUARD_ENV) != "1":
+            print("Refusing --llm real outside the thermal guard. Use: python3 scripts/rag_eval_guarded.py <out_dir>",
+                  file=sys.stderr)
+            return 2
+        if args.out is None:
+            print("--llm real needs --out, so results survive a thermal abort.", file=sys.stderr)
+            return 2
 
     data = load_dataset()
     k, threshold = config.RAG_TOP_K, config.RAG_MIN_SCORE
+    selected = select_questions(data["questions"], args.per_category, args.limit)
     meta = {"dataset_sha256": hashlib.sha256(DATASET.read_bytes()).hexdigest(), "embedding_model": config.EMBEDDING_MODEL_NAME,
+            "system_prompt_sha256": hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
             "top_k": k, "min_score": threshold, "chunk_size": config.CHUNK_SIZE, "chunk_overlap": config.CHUNK_OVERLAP,
-            "questions": len(data["questions"]), "documents": len(data["documents"])}
+            "llm_url": config.LLM_URL, "llm_max_tokens": config.LLM_MAX_TOKENS, "llm_temperature": config.LLM_TEMPERATURE,
+            "llm_timeout_s": config.LLM_TIMEOUT_S, "questions": len(data["questions"]), "documents": len(data["documents"]),
+            "generation_questions": [q["id"] for q in selected] if args.llm != "none" else []}
     print("# UniNest RAG evaluation\n\n" + json.dumps(meta, indent=2))
 
     with tempfile.TemporaryDirectory(prefix="uninest-eval-") as tmp:
@@ -328,18 +424,25 @@ def main(argv: list[str] | None = None) -> int:
                 from app.rag.llm_client import LlamaServerClient
                 llm, temp_limit, pause = LlamaServerClient(), args.max_start_temp, args.pause
                 label = f"REAL LLM at {config.LLM_URL}"
-            gen = run_generation(data, llm, index_root, limit=args.limit, max_start_temp=temp_limit, pause_s=pause,
-                                 score_answers=args.llm == "real")
-            results["generation"] = {"llm": args.llm, "label": label, "summary": summarize_generation(gen), "rows": gen}
-            print(f"\n## Generation ({label})\n")
-            print(_table(results["generation"]["summary"],
-                         ["n", "refusal_correct", "llm_called", "cites_expected_source", "invalid_citations", "keyword_coverage"]))
+            results["generation"] = {"llm": args.llm, "label": label, "complete": False, "summary": {}, "rows": []}
+
+            def save(gen_rows: list[dict]) -> None:
+                results["generation"].update(summary=summarize_generation(gen_rows), rows=gen_rows)
+                if args.out and args.llm == "real":
+                    write_results(args.out, results)
+
+            gen = run_generation(data, llm, index_root, questions=selected, max_start_temp=temp_limit, pause_s=pause,
+                                 score_answers=args.llm == "real", cool_timeout_s=args.cool_timeout, on_row=save)
+            save(gen)
+            results["generation"]["complete"] = len(gen) == len(selected) and not any(r["error"] in STOP_ERRORS for r in gen)
+            print(f"\n## Generation ({label}; {len(gen)}/{len(selected)} questions"
+                  f"{'' if results['generation']['complete'] else ', STOPPED EARLY'})\n")
+            print(_table(results["generation"]["summary"], GENERATION_COLUMNS))
 
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        write_results(args.out, results)
         print(f"\nFull results: {args.out}")
-    return 0
+    return 0 if args.llm == "none" or results["generation"]["complete"] else 1
 
 
 if __name__ == "__main__":

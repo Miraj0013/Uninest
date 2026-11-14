@@ -239,3 +239,70 @@ not mistaken for refusals); `test_rag_api.py` (the same through `/rag/ask`: 200,
 - A model that refuses in other words ("The sources don't say") without citing anything is refused as `no_citations`. With a
   citation it is answered; only real-model runs will show how often that happens.
 - Nothing here measures real-model behaviour. The next step is unchanged: the real `--llm real` run after the cooling repair.
+
+## 9h: Real-model readiness audit and run guide (2026-11-14)
+
+### Gaps found and fixed (no inference was run)
+
+| Gap | Fix |
+|---|---|
+| The guard only watches processes it starts itself. A hand-started llama-server plus `--llm real` had **no temperature monitoring during inference** (only a check before each question). | `scripts/rag_eval_guarded.py` runs llama-server **and** the evaluation as one command inside `guarded_run` (guard unchanged, SHA-256 checked first), so an abort at 95 °C or after 15 s of throttling kills both. `rag_eval.py` refuses `--llm real` unless started that way (`UNINEST_THERMAL_GUARD=1`). |
+| Before each question the script **stopped** as soon as the CPU was ≥ 65 °C. On this laptop that's always true right after a question, so a full run could never finish. | Each question now **waits** until the CPU is below 65 °C (up to `--cool-timeout`, 1800 s, the guard's own limit), then stops if it still isn't. |
+| One LLM error or timeout crashed the run; results were written only at the end, so an abort lost everything. | Errors are recorded per question (`llm_timeout`, `llm_bad_response`, …); `llm_unavailable`/`llm_config_error` stop the run. `results.json` is rewritten atomically after every question. Real mode requires `--out`. |
+| `--limit 5` meant 5 single-page questions, with no refusal case. | `--per-category 1` (wrapper: `--smoke`) runs s01, m01, d01, n01 and u01. |
+| The summary had no answerable accuracy, error or timeout counts. | Added `completed`, `errors`, `timeouts`, `answerable_correct`, `citation_valid`, plus the `answerable`/`should_refuse` groups. |
+
+Results also record the system-prompt SHA-256, LLM settings and the selected question IDs.
+
+### What the results report
+
+- **Answerable accuracy**: `answerable.answerable_correct` means answered (not refused), cites an expected page and has no unknown labels.
+  This is a reference check, not proof the answer is correct.
+- **Unsupported on-topic refusal**: `no_evidence.refusal_correct` (threshold baseline 0/5).
+- **Unrelated refusal**: `unrelated.refusal_correct`.
+- **Citation validity**: `citation_valid` (answered replies without unknown labels) and `invalid_citations`.
+- **Errors and timeouts**: `errors` and `timeouts` per group. Rates are computed over completed questions only.
+- Also: **over-refusal**, i.e. answerable questions refused (`1 − answerable.refusal_correct`). Compare it with `no_evidence`.
+
+### Step by step, after the cooling repair
+
+Prerequisites: the CPU must idle below 65 °C. Check with `sensors | grep Package` after a few minutes of rest. Close heavy apps,
+don't run the Laravel/React stack, and don't start llama-server yourself. Use only the base model
+`models/qwen2.5-1.5b-instruct-q4_k_m.gguf`, read-only. No LoRA adapter is involved.
+
+1. Checks only (starts nothing): guard SHA-256, llama-server binary and model present, port 8090 free, temperature readable,
+   output folder new.
+   ```bash
+   python3 scripts/rag_eval_guarded.py data/eval/smoke-1 --smoke --dry-run
+   ```
+2. Smoke run, 5 questions (one per category):
+   ```bash
+   python3 scripts/rag_eval_guarded.py data/eval/smoke-1 --smoke
+   ```
+   The guard waits until the CPU is below 65 °C, starts llama-server (6 threads, context 4096, 127.0.0.1:8090) and then the
+   evaluation. Every question waits below 65 °C again, with at least 20 s between questions.
+3. Read `data/eval/smoke-1/evaluation.log` (tables) and `thermal.json` (peak temperature, aborts). If the guard aborted,
+   stop: the hardware is not ready yet. Don't retry right away or change any limits.
+4. Full run (32 questions; expect it to take long because of the cool-downs):
+   ```bash
+   python3 scripts/rag_eval_guarded.py data/eval/full-1
+   ```
+5. Record the numbers here next to the 9e baseline, with the threshold still 0.30. Don't tune anything in the same step.
+
+Exit codes: 0 = all selected questions completed; 1 = thermal abort, stopped early, or not started; 2 = preflight failed.
+
+### Dataset isolation
+
+The evaluation text exists only in `ai-service/evaluation/rag_eval_set.json`, its tests and this report. No training data is
+in the repository (`notebooks/` holds only a README). Before training, check your LoRA dataset folder:
+`grep -rl "UNINEST-RAG-EVAL-CANARY" <your-training-data-folder>` should print nothing. The run outputs in `data/eval/`
+contain the evaluation questions and model answers, so never use them as training data either.
+
+### Verified without inference
+
+- `--dry-run` passed every check and started nothing.
+- With port 8090 occupied, preflight refused (exit 2).
+- Tests: smoke selection; waiting for cool-down and timing out; timeouts recorded with the run continuing; unavailable stops the run;
+  the summary's headline numbers; atomic writes; real mode refused outside the guard and without `--out`; a mock run end to end.
+- Removing the guard-only check makes a test fail.
+- Not verified: an actual guarded run (llama-server startup inside the guard, abort behaviour under load). That is the smoke run above.
