@@ -27,8 +27,10 @@ export function isFinished(question) {
 
 /** What each refusal_reason means for a student (Laravel/AI service codes). */
 export const REFUSAL_HINTS = {
-  no_relevant_sources: "Nothing in the selected materials was close enough to your question. Try rephrasing it or selecting other materials.",
-  model_refused: 'The assistant found related passages, but they do not answer this question.',
-  no_citations: 'The assistant could not give an answer that points to the materials, so it was withheld.',
-  only_invalid_citations: 'The assistant referred to passages it was not given, so the answer was withheld.',
+  no_relevant_sources: "Nothing in the selected materials was close enough to your question. Try rephrasing it or selecting other materials."
+    + ' Ask one specific question that names the topic, for example "What is the formula for the expected time in PERT?".'
+    + ' The assistant answers questions from your materials; it does not write new content such as tests or essays.',
+  model_refused: 'The assistant found related passages, but they do not answer this question. The passages are below.',
+  no_citations: 'The assistant could not give an answer that points to the materials, so it was withheld. The passages it found are below and may still help.',
+  only_invalid_citations: 'The assistant referred to passages it was not given, so the answer was withheld. The passages it found are below.',
 }

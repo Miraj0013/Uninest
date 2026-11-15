@@ -27,8 +27,12 @@ class QuestionController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        $request->validate(['document_id' => ['nullable', 'integer', 'min:1']]);
         $questions = $request->user()->questions()
             ->with(QuestionResource::RELATIONS)
+            // ?document_id=N: only questions about that material (the PDF reader's assistant panel).
+            ->when($request->filled('document_id'), fn ($q) => $q->whereHas('questionDocuments',
+                fn ($d) => $d->where('document_id', $request->integer('document_id'))))
             ->latest()->latest('id')
             ->paginate(config('uninest.questions_per_page'));
 

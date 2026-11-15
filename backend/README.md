@@ -100,6 +100,8 @@ Every "not found" (unknown ID, another user's document, unknown route) is the sa
 | POST | `/api/auth/register` | none | `{name, email, password, password_confirmation}` → `201` user, logged in |
 | POST | `/api/auth/login` | none | `{email, password, remember?}` (email is case-insensitive) → `200` user · `422` "The provided credentials are incorrect." · `429` after 5 failed tries per minute (per email + IP) |
 | POST | `/api/auth/logout` | logged in | `204`, session ended |
+| POST | `/api/auth/forgot-password` | none | `{email}` → `200` with the same message whether or not the account exists; emails a link to `FRONTEND_URL/reset-password?token=…&email=…` (60 min; dev mail goes to `storage/logs/laravel.log`) · `429` after 5 requests per minute per IP |
+| POST | `/api/auth/reset-password` | none | `{token, email, password, password_confirmation}` → `200`, signs the account out everywhere · `422` invalid/expired link or weak password |
 | GET | `/api/user` | logged in | the current user (`401` otherwise) |
 | GET | `/api/courses` | logged in | every course with its sections and their teachers (catalog, read-only) |
 | GET | `/api/teachers` | logged in | every teacher (`id`, `name`, `initials`) |
@@ -201,6 +203,32 @@ a time, and an answer can take minutes on this CPU.
 - **A document deleted while its question is being answered:** the whole answer is discarded (even if that
   document wasn't cited) and the question becomes `failed` / `document_deleted`. The job re-checks every
   selected document inside the same database transaction that would save the answer.
+
+### Community, Exam Studio and notifications (Milestone 11)
+
+All routes need a login. Text is stored and returned as plain text, and authors appear only as `{id, name}`.
+Things you can't see answer 404; things you can see but don't own answer 403.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/posts` | `?sort=new\|top&search=&author=me&page=` → `{data, meta}`; bodies cut to 400 chars (`truncated`) |
+| POST / PUT / DELETE | `/api/posts`, `/api/posts/{post}` | `{title ≤200, body ≤20000, course_id?}`; edit/delete: author only (403) |
+| GET | `/api/posts/{post}` | full post + flat `comments` (`parent_id` for threads) |
+| POST | `/api/posts/{post}/vote` | `{value: 1\|-1\|0}` → `{score, my_vote}`; 422 on your own post |
+| POST | `/api/posts/{post}/comments` | `{body ≤5000, parent_id?}` (parent must be in the same post); notifies the post author / replied-to student |
+| DELETE | `/api/comments/{comment}` | author only; a comment with replies becomes `[deleted]` instead |
+| GET | `/api/exams` | `?scope=public\|mine\|taken&format=&course_id=&search=` |
+| POST / PUT | `/api/exams`, `/api/exams/{exam}` | exam + all questions in one body (see `ExamController::validated`); MCQ needs 2–6 options and `correct_option`; question types must fit `format`; once another student started it, PUT may change only title/description/settings (409 otherwise) |
+| GET / DELETE | `/api/exams/{exam}` | author also gets `questions` with answers; private exams are 404 to others |
+| GET | `/api/exams/{exam}/leaderboard` | finished attempts: score desc, then time asc; submits expired attempts first |
+| POST | `/api/exams/{exam}/attempts` | start (201) or resume (200) your one attempt; 409 + `attempt_id` once finished |
+| GET | `/api/attempts`, `/api/attempts/{attempt}` | open attempts hide answers; finished ones include correct options, model answers, explanations, marks |
+| PUT | `/api/attempts/{attempt}/answers` | `{answers: [{question_id, selected_option?, text_answer?}]}` (autosave) |
+| POST | `/api/attempts/{attempt}/submit` | marks MCQ at once; non-empty CQ answers wait for AI marking (`status: submitted`); 409 after the deadline (+30 s grace), which submits the saved answers |
+| GET | `/api/notifications` | latest 30 + `unread_count`; `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all` |
+
+New posts, comments and exams share the `posting` rate limit (10 per minute per user). Demo data:
+`php artisan db:seed --class=DemoSeeder` (see `docs/running-uninest.md`).
 
 ### Upload rules
 

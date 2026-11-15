@@ -73,6 +73,21 @@ class User extends Authenticatable
         return $this->hasMany(Question::class);
     }
 
+    public function posts(): HasMany
+    {
+        return $this->hasMany(Post::class);
+    }
+
+    public function exams(): HasMany
+    {
+        return $this->hasMany(Exam::class);
+    }
+
+    public function examAttempts(): HasMany
+    {
+        return $this->hasMany(ExamAttempt::class);
+    }
+
     /**
      * Get the attributes that should be cast.
      *

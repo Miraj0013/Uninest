@@ -2,6 +2,9 @@
 
 return [
 
+    // The React app (password reset links in emails point here).
+    'frontend_url' => env('FRONTEND_URL', 'http://localhost:5173'),
+
     /*
     | Largest PDF accepted by POST /api/documents, in kilobytes (20480 KB = 20 MiB).
     | It matches the AI service's limit. PHP must allow it too: start the dev

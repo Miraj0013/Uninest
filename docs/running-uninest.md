@@ -67,46 +67,75 @@ After changing `backend/.env`, restart the Laravel server and the queue worker.
 
 ## 3. Using UniNest (student guide)
 
-1. **Register** and log in.
-2. **My materials:** upload a PDF (max 20 MB). Optionally choose a course, section, topic and material type.
-   Choose **Shared**, which every student can find and ask about, or **Private**, which only you can see.
-   The status goes *Waiting → Indexing → Ready*. Pages without text, such as scanned images, are listed
-   because they can't be searched.
-3. **Explore materials:** browse and filter the materials other students shared, by course, section,
-   teacher, type or search text.
-4. Tick the box on one or more **Ready** materials (yours or shared ones, up to 20). Then choose **Ask about it**.
-5. **AI assistant:** type a question and choose **Ask**. The answer appears after "Waiting in line" and
-   "Thinking", typically in 20–40 s with the real model. Every answer cites passages as `[S1]`, `[S2]`, …,
-   with the file name and page. The passages found are listed under the answer.
-6. If no passage states the answer, the assistant replies *"I don't know based on the provided
-   documents."* and gives a short reason. Answers without valid citations are withheld the same way.
-7. Only the uploader can re-index or delete a material. If a material is deleted or made private later,
-   its passages disappear from other students' earlier answers.
+The top bar has four sections, a **theme switch** (◐ system → ☀ light → ☾ dark, remembered in this
+browser), the **notification bell** and your account. **Forgot your password?** on the login page emails a
+reset link that works for 60 minutes. In local development the link is written to
+`backend/storage/logs/laravel.log` instead of being emailed.
 
-## 4. Demonstration checklist (about 10 minutes)
+1. **Home (community feed).** Read and write blog posts, vote them ▲/▼ (not your own), and discuss in
+   threaded comments. Use the tabs for newest, top rated and your own posts, or search. The sidebar lists
+   the latest exams. You get a notification when someone comments on your post or replies to your comment.
+2. **Library.** Every shared material, organised by course (left), then section and material type, with
+   search. **Read** opens a material in the **reader**:
+   - The PDF opens in the page, with zoom. Select text with the mouse, and the **study assistant** on the
+     right offers *Explain this*, *How to solve it* and *Key terms*.
+   - *Notes on page N* asks for study notes on the page you are reading. You can also type your own question.
+   - Answers come only from that material and cite its pages; **Go to page N** jumps there. Your earlier
+     questions about the material are listed below. Answers need the AI service. If no passage supports
+     an answer, the assistant says *"I don't know based on the provided documents."* and shows the passages
+     it found.
+3. **Exam Studio.** Practice exams made by students:
+   - **Create:** MCQ only, CQ (written) only, or both; a time limit; public (anyone, with a leaderboard)
+     or private (only you). MCQ questions need options and the correct answer; CQ questions can have a
+     model answer. Each question can have marks and an explanation. AI-generated exams are shown as
+     *coming soon*.
+   - **Take:** you get one attempt. The timer in the corner keeps running if you leave; answers save
+     automatically, and the exam submits itself when time is up (the server enforces the deadline).
+   - **Review:** MCQ answers are marked at once, with the correct option and explanation. Written answers
+     show the model answer and wait for AI marking, which is added with the AI update.
+   - **Leaderboard:** the highest score ranks first; on equal scores, the faster student ranks first.
+     The author gets a notification when someone finishes their exam.
+4. **My uploads.** Upload a PDF (max 20 MB), optionally with a course, section, topic and material type.
+   Choose **Shared** (everyone can find and read it) or **Private** (only you). The status goes
+   *Waiting → Indexing → Ready*. Only the uploader can re-index or delete a material.
 
-Prepare two or three short academic PDFs with real text, for example lecture notes or a paper, and let
-the CPU cool first.
+## 4. Demonstration
 
-- [ ] `curl -s http://localhost:8000/api/health` shows `"ai_service":"ok"`.
-- [ ] Register **Student A**. Upload PDF 1 as *Shared* with a course and topic. Upload PDF 2 as *Private*.
-      Both reach **Ready**.
-- [ ] Student A: select PDF 1, open the assistant, and ask a question it answers. The answer shows `[S1]`
-      citations; clicking one jumps to the cited passage and page.
-- [ ] Ask an unrelated question, for example "What is the capital city of France?". The reply is the
-      refusal sentence, with the hint that nothing was close enough. This refusal never calls the model.
-- [ ] Log out. Register **Student B**. *My materials* is empty. *Explore* shows PDF 1 but not the
-      private PDF 2.
-- [ ] Student B: filter Explore by the course, select PDF 1, and ask a question. It is answered from A's
-      shared material. There are no re-index or delete buttons on A's material.
-- [ ] Student B: *Your questions* lists only B's questions.
-- [ ] Optional: Student A deletes PDF 1. B's earlier answer now shows the source as no longer available.
+### Demo data
 
-Verified on 2026-11-14 with the real fine-tuned model:
+```bash
+cd backend && php artisan db:seed --class=DemoSeeder
+```
 
-- the PERT handout was answered with `[S2]` (page 3);
-- the unrelated question was refused;
-- private and shared access behaved as listed above.
+This creates four students: `nadia@`, `arif@`, `mim@` and `tahmid@uninest.test`. All use the password
+`uninest-demo-2026`, a test value that is not for real accounts. It also creates community posts with
+votes and threaded comments, three public exams (MCQ, mixed, CQ) with leaderboard results, and a few
+notifications. It runs only once, and never in production. Shared PDFs are not included: upload two or
+three yourself, as one of the demo students.
+
+### Checklist (about 10 minutes)
+
+- [ ] `curl -s http://localhost:8000/api/health` shows `"database":"ok"`. For the assistant, it should also
+      show `"ai_service":"ok"`.
+- [ ] Log in as **Nadia**. The bell shows unread notifications; open one and it jumps to the comment.
+- [ ] **Home:** upvote Tahmid's post, open Nadia's PERT post and reply to a comment. Switch the theme
+      to light and back.
+- [ ] **Exam Studio:** open *Sorting algorithms speed quiz* and look at the leaderboard (🥇 Nadia
+      10/10). Create a short mixed exam (2 MCQ + 1 CQ, 5 minutes, public).
+- [ ] Log in as **Arif**. Take the new exam: the timer runs in the corner and answers autosave. Submit
+      and look at the review (MCQ marked, CQ *awaiting marking*). Nadia now has a notification.
+- [ ] **My uploads:** upload a lecture PDF as *Shared* with a course; it reaches **Ready**.
+- [ ] **Library:** pick the course, open the material with **Read**, select a sentence and click
+      *Explain this* (needs the AI service and model; see section 2 for the heat warning).
+- [ ] Log in as **Mim**: Arif's shared PDF is in the Library, but a *Private* upload is not.
+
+Verified on 2026-11-15 in a real browser, with the demo data. Without the AI service running, the
+assistant shows *"The AI service is not reachable right now"*.
+
+- Feed, votes, threaded comments, notifications with the jump to a comment;
+- an exam taken with the timer, autosave, submit and review; the leaderboard;
+- the Library, and the reader with PDF rendering and text selection feeding the assistant;
+- light and dark themes, and the phone layout.
 
 ## 5. Known limitations
 
@@ -114,9 +143,14 @@ Verified on 2026-11-14 with the real fine-tuned model:
   laptop throttles, use the mock.
 - **Citations:** the fine-tuned 1.5B model sometimes answers without `[S#]` markers. UniNest then
   withholds the answer ("could not give an answer that points to the materials") rather than showing
-  unverifiable text.
+  unverifiable text, and shows the passages it found instead.
 - Citations are checked as references to passages the model was shown, not as proof that the passage
   supports the sentence. The UI says so under every answer.
+- **Waiting for the AI update:** AI-generated exams, AI marking of written (CQ) answers (they stay
+  *awaiting marking*), whole-chapter notes and summaries, and follow-up (conversation) questions.
+- No moderation tools yet for posts and comments (authors can edit/delete their own).
+- No admin panel: courses and teachers come from `CatalogSeeder`, and removing someone's shared file
+  requires server access.
 - One question is answered at a time; others wait in line (at most 2 pending per student).
 - Scanned PDFs (images only) have no OCR: such pages can't be searched.
 - `AI_RAG_MIN_SCORE` is 0.30 by default; an experimental value, see `docs/rag-evaluation.md`.
@@ -124,6 +158,8 @@ Verified on 2026-11-14 with the real fine-tuned model:
   `APP_DEBUG=false` for anything other than local development.
 - The model may repeat a document's own mistakes. It is instructed to point out contradictions inside
   a document instead of correcting them, but a 1.5B model does not always notice them.
+
+For a server installation, see [`deployment.md`](deployment.md).
 
 ## 6. Tests
 

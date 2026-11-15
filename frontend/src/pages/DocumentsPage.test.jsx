@@ -1,10 +1,10 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENTS_POLL_MS, nextDocumentsDelay } from './DocumentsPage.jsx'
-import { useSelection } from '../selection/SelectionContext.jsx'
 import { clearCookies, fakeServer, json, setCookie } from '../test/fakeServer.js'
 import { catalogRoutes, documentsPage, makeDocument } from '../test/documents.js'
 import { renderApp } from '../test/renderApp.jsx'
+import { notificationRoutes } from '../test/app.js'
 
 const user = { id: 1, name: 'Ada', email: 'ada@example.test' }
 const healthy = () => json(200, { status: 'ok', service: 'uninest-backend', database: 'ok', ai_service: 'ok' })
@@ -19,19 +19,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** Shows the selection and can select a document, like 9c's checkboxes will. */
-function SelectionProbe({ document }) {
-  const { count, toggle, isSelected } = useSelection()
-  return (
-    <div>
-      <span>selected: {count}{isSelected(document.id) ? ` (incl. ${document.id})` : ''}</span>
-      <button type="button" onClick={() => toggle(document)}>probe-select</button>
-    </div>
-  )
-}
-
 function serve(routes) {
-  return fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, ...catalogRoutes, ...routes })
+  return fakeServer({ 'GET /api/user': () => json(200, user), 'GET /api/health': healthy, ...catalogRoutes, ...notificationRoutes, ...routes })
 }
 
 const row = (name) => screen.getByText(name).closest('li')
@@ -46,7 +35,7 @@ describe('listing and pagination', () => {
       ]),
     })
 
-    renderApp('/')
+    renderApp('/uploads')
 
     expect(await screen.findByText('Biology week 1')).toBeTruthy()
     expect(within(row('Biology week 1')).getByText('Ready')).toBeTruthy()
@@ -60,7 +49,7 @@ describe('listing and pagination', () => {
   it('says when there are no documents yet', async () => {
     serve({ 'GET /api/documents': () => documentsPage([], { total: 0 }) })
 
-    renderApp('/')
+    renderApp('/uploads')
 
     expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
   })
@@ -73,7 +62,7 @@ describe('listing and pagination', () => {
       },
     })
 
-    renderApp('/?page=2')
+    renderApp('/uploads?page=2')
 
     expect(await screen.findByText('page-2.pdf')).toBeTruthy()
     expect(screen.getByText('Page 2 of 3')).toBeTruthy()
@@ -95,7 +84,7 @@ describe('listing and pagination', () => {
         : documentsPage([makeDocument({ original_name: 'last.pdf' })], { page: 2, lastPage: 2, total: 21 })),
     })
 
-    renderApp('/?page=5')
+    renderApp('/uploads?page=5')
 
     expect(await screen.findByText('last.pdf')).toBeTruthy()
     expect(screen.getByText('Page 2 of 2')).toBeTruthy()
@@ -106,7 +95,7 @@ describe('listing and pagination', () => {
     serve({ 'GET /api/documents': () => (++attempt === 1 ? json(503, { message: 'Service Unavailable' }) : documentsPage([makeDocument({ original_name: 'back.pdf' })])) })
     vi.useFakeTimers()
 
-    renderApp('/')
+    renderApp('/uploads')
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByText('Could not load materials: Service Unavailable')).toBeTruthy()
 
@@ -131,7 +120,7 @@ describe('polling', () => {
     serve({ 'GET /api/documents': () => documentsPage([makeDocument({ original_name: 'bio.pdf', status: states[Math.min(calls++, 2)] })]) })
     vi.useFakeTimers()
 
-    renderApp('/')
+    renderApp('/uploads')
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByText('Waiting to be indexed')).toBeTruthy()
 
@@ -152,7 +141,7 @@ describe('re-indexing', () => {
       'GET /api/documents': () => documentsPage([makeDocument({ id: 4, original_name: 'scan.pdf', ...(failed ? { status: 'failed', index_error_message: 'Timeout.' } : { status: 'queued' }) })]),
       'POST /api/documents/4/reindex': () => { failed = false; return json(202, { data: makeDocument({ id: 4, status: 'queued' }) }) },
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('scan.pdf')
 
     fireEvent.click(within(row('scan.pdf')).getByRole('button', { name: 'Retry indexing' }))
@@ -165,7 +154,7 @@ describe('re-indexing', () => {
   it('offers "Start indexing" for an uploaded document', async () => {
     serve({ 'GET /api/documents': () => documentsPage([makeDocument({ original_name: 'new.pdf', status: 'uploaded' })]) })
 
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('new.pdf')
 
     expect(within(row('new.pdf')).getByRole('button', { name: 'Start indexing' })).toBeTruthy()
@@ -180,7 +169,7 @@ describe('re-indexing', () => {
       })]),
       'POST /api/documents/6/reindex': () => { retried = true; return json(202, { data: makeDocument({ id: 6, reindex_state: 'queued' }) }) },
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('bio.pdf')
     expect(within(row('bio.pdf')).getByText(/Last re-index failed: The AI service is not reachable right now\. Questions use the previous version\./)).toBeTruthy()
 
@@ -194,7 +183,7 @@ describe('re-indexing', () => {
   it('does not offer a retry for a healthy ready document', async () => {
     serve({ 'GET /api/documents': () => documentsPage([makeDocument({ original_name: 'ok.pdf' })]) })
 
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('ok.pdf')
 
     expect(within(row('ok.pdf')).queryByRole('button', { name: /indexing/ })).toBeNull()
@@ -208,7 +197,7 @@ describe('re-indexing', () => {
       'GET /api/documents': () => documentsPage([makeDocument({ id: 4, original_name: 'scan.pdf', status: 'failed', index_error_message: 'x' })]),
       'POST /api/documents/4/reindex': () => json(status, { message }),
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('scan.pdf')
 
     fireEvent.click(within(row('scan.pdf')).getByRole('button', { name: 'Retry indexing' }))
@@ -233,7 +222,7 @@ describe('downloading', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
       clicked.push({ href: this.getAttribute('href'), download: this.download })
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('Notes')
 
     fireEvent.click(within(row('Notes')).getByRole('button', { name: 'Download' }))
@@ -243,21 +232,19 @@ describe('downloading', () => {
     click.mockRestore()
   })
 
-  it('shows a missing file as a message, keeps the document selected and stays on the page', async () => {
+  it('shows a missing file as a message, keeps the document and stays on the page', async () => {
     const notes = makeDocument({ id: 8, original_name: 'notes.pdf' })
     serve({
       'GET /api/documents': () => documentsPage([notes]),
       'GET /api/documents/8/file': () => json(404, { message: 'The file for this document is missing.' }),
     })
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    renderApp('/', <SelectionProbe document={notes} />)
+    renderApp('/uploads')
     await screen.findByText('notes.pdf')
-    fireEvent.click(screen.getByRole('button', { name: 'probe-select' }))
 
     fireEvent.click(within(row('notes.pdf')).getByRole('button', { name: 'Download' }))
 
     expect(await within(row('notes.pdf')).findByText('The file for this document is missing.')).toBeTruthy()
-    expect(screen.getByText('selected: 1 (incl. 8)')).toBeTruthy() // the document itself still exists
     expect(click).not.toHaveBeenCalled()
     click.mockRestore()
   })
@@ -268,7 +255,7 @@ describe('deleting', () => {
 
   it('asks first, with an accurate description of what happens to question history', async () => {
     serve({ 'GET /api/documents': () => documentsPage([doc]) })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('Biology week 1')
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
@@ -286,7 +273,7 @@ describe('deleting', () => {
 
   it('moves focus into the confirmation and back to Delete when it closes', async () => {
     serve({ 'GET /api/documents': () => documentsPage([doc]) })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('Biology week 1')
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
@@ -296,22 +283,19 @@ describe('deleting', () => {
     expect(document.activeElement).toBe(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
   })
 
-  it('deletes after confirming, refreshes the list and removes it from the selection', async () => {
+  it('deletes after confirming, and refreshes the list', async () => {
     let deleted = false
     const { calls } = serve({
       'GET /api/documents': () => documentsPage(deleted ? [] : [doc], { total: deleted ? 0 : 1 }),
       'DELETE /api/documents/9': () => { deleted = true; return new Response(null, { status: 204 }) },
     })
-    renderApp('/', <SelectionProbe document={doc} />)
+    renderApp('/uploads')
     await screen.findByText('Biology week 1')
-    fireEvent.click(screen.getByRole('button', { name: 'probe-select' }))
-    expect(screen.getByText('selected: 1 (incl. 9)')).toBeTruthy()
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
 
     expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
-    expect(screen.getByText('selected: 0')).toBeTruthy()
     expect(calls.find((c) => c.method === 'DELETE').headers['X-XSRF-TOKEN']).toBe('t')
   })
 
@@ -325,7 +309,7 @@ describe('deleting', () => {
       },
       'DELETE /api/documents/9': () => { deleted = true; return new Response(null, { status: 204 }) },
     })
-    renderApp('/?page=2')
+    renderApp('/uploads?page=2')
     await screen.findByText('Biology week 1')
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
@@ -334,21 +318,19 @@ describe('deleting', () => {
     expect(await screen.findByText('first-page.pdf')).toBeTruthy()
   })
 
-  it('treats a 404 as already deleted (and unselects it)', async () => {
+  it('treats a 404 as already deleted', async () => {
     let gone = false
     serve({
       'GET /api/documents': () => documentsPage(gone ? [] : [doc], { total: gone ? 0 : 1 }),
       'DELETE /api/documents/9': () => { gone = true; return json(404, { message: 'Not found.' }) },
     })
-    renderApp('/', <SelectionProbe document={doc} />)
+    renderApp('/uploads')
     await screen.findByText('Biology week 1')
-    fireEvent.click(screen.getByRole('button', { name: 'probe-select' }))
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
 
     expect(await screen.findByText("You haven't uploaded anything yet. Upload a PDF to share it or keep it for yourself.")).toBeTruthy()
-    expect(screen.getByText('selected: 0')).toBeTruthy()
   })
 
   it('shows a failed delete and keeps the document', async () => {
@@ -356,7 +338,7 @@ describe('deleting', () => {
       'GET /api/documents': () => documentsPage([doc]),
       'DELETE /api/documents/9': () => json(500, { message: 'The document could not be deleted. Nothing was removed.' }),
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('Biology week 1')
 
     fireEvent.click(within(row('Biology week 1')).getByRole('button', { name: 'Delete' }))
@@ -373,7 +355,7 @@ describe('session and upload on the page', () => {
       'GET /api/documents': () => documentsPage([failedDocument()]),
       'POST /api/documents/4/reindex': () => json(401, { message: 'Unauthenticated.' }),
     })
-    renderApp('/')
+    renderApp('/uploads')
     await screen.findByText('scan.pdf')
 
     fireEvent.click(within(row('scan.pdf')).getByRole('button', { name: 'Retry indexing' }))
@@ -390,7 +372,7 @@ describe('session and upload on the page', () => {
     })
     const { fakeXhr } = await import('../test/fakeXhr.js')
     fakeXhr(() => { uploaded = true; return { status: 201, body: { data: makeDocument({ id: 50, original_name: 'new.pdf', status: 'queued' }) } } })
-    renderApp('/?page=2')
+    renderApp('/uploads?page=2')
     await screen.findByText('old.pdf')
 
     fireEvent.change(screen.getByLabelText('PDF file (max 20 MB)'), { target: { files: [new File(['%PDF'], 'new.pdf', { type: 'application/pdf' })] } })

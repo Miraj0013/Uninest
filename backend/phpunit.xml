@@ -32,5 +32,9 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Tests must not depend on the developer's .env: the AI service address, SPA origin and Sanctum domains are fixed here. -->
+        <env name="UNINEST_AI_URL" value="http://127.0.0.1:8011" force="true"/>
+        <env name="FRONTEND_URL" value="http://localhost:5173" force="true"/>
+        <env name="SANCTUM_STATEFUL_DOMAINS" value="localhost:5173,localhost:8000" force="true"/>
     </php>
 </phpunit>

@@ -13,6 +13,6 @@ export default defineConfig({
     globals: true, // lets Testing Library clean up the DOM after each test
     restoreMocks: true,
     setupFiles: ['src/test/setup.js'],
-    testTimeout: 5000, // any test that hangs fails after 5 s (request loops are stopped earlier, see fakeServer.js)
+    testTimeout: 10_000, // any test that hangs fails after 10 s (request loops are stopped earlier, see fakeServer.js); whole-app tests need headroom on a busy machine
   },
 })

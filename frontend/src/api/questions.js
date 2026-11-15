@@ -18,7 +18,9 @@ export async function getQuestion(id, { signal } = {}) {
   return (await apiRequest(questionPath(id), { signal })).data
 }
 
-/** Your questions, newest first: { data, links, meta } (20 per page). */
-export function listQuestions(page = 1, { signal } = {}) {
-  return apiRequest(`/api/questions?page=${encodeURIComponent(String(page))}`, { signal })
+/** Your questions, newest first: { data, links, meta } (20 per page); `documentId` limits them to one material. */
+export function listQuestions(page = 1, { signal, documentId } = {}) {
+  const params = new URLSearchParams({ page: String(page) })
+  if (documentId) params.set('document_id', String(documentId))
+  return apiRequest(`/api/questions?${params}`, { signal })
 }

@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>UniNest</title>
+    <script>
+      // Apply the saved light/dark choice before the page draws (see src/theme/theme.js).
+      try { var t = localStorage.getItem('uninest-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t) } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

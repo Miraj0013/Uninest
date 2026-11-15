@@ -1,10 +1,10 @@
 # UniNest
 
-AI-powered academic assistant for university students: upload academic documents, ask questions answered from those documents (RAG), and get document summaries.
+A study platform for university students: share and read course materials with an AI study assistant (local RAG with page citations), discuss in a community feed, and practise with timed exams and leaderboards.
 
 **All AI inference runs locally** using open-weight models. No external AI APIs (OpenAI, Claude, etc.) are used by the application.
 
-**Start here:** [`docs/running-uninest.md`](docs/running-uninest.md): setup, starting all services, a student guide, a demo checklist and known limitations.
+**Start here:** [`docs/running-uninest.md`](docs/running-uninest.md): setup, starting all services, a student guide, a demo checklist and known limitations. Server installation: [`docs/deployment.md`](docs/deployment.md).
 
 ## Architecture
 
@@ -29,7 +29,7 @@ Uninest/
 ├── backend/        Laravel 13 REST API (auth, PDF documents; start with backend/serve.sh; see backend/README.md)
 ├── frontend/       React + Vite SPA (start with npm run dev; see frontend/README.md)
 ├── notebooks/      Colab training notebooks (not started)
-├── docs/           running-uninest.md (start + demo), api-integration.md, rag-evaluation.md, llm-benchmark.md
+├── docs/           running-uninest.md (start + demo), deployment.md (server), api-integration.md, rag-evaluation.md, llm-benchmark.md
 ├── scripts/        LLM benchmark + thermal guard, rag_mock_server.py (fake-AI server for development)
 ├── models/         local model files (git-ignored)
 ├── tools/          prebuilt llama.cpp binaries (git-ignored)
@@ -51,6 +51,7 @@ Uninest/
 | 9. React UI (separate Vite app in `frontend/`) | ✅ 9a–9c done: Vite + React 19, Sanctum cookie login (register/login/logout, CSRF, 419 retry, 401 handling), protected pages, health banner; documents: upload with progress, paginated list with live status polling, re-index, download, delete; AI assistant: select ready materials (own and shared), ask, polled answers with page citations, history |
 | 10. Material sharing | ✅ 10a–10c done: academic catalog (courses, sections, teachers; seeded), material metadata, shared/private visibility, browse and filter API, uploader anonymised on account deletion, questions about shared materials (10b), sharing UI with My materials / Explore, filters and catalog upload fields (10c) |
 | 11. LoRA fine-tuning on Colab | ✅ done outside this repo; fine-tuned GGUF in `models/finetuned/` (git-ignored) |
+| 13. Study platform redesign | ✅ community feed (posts, votes, threaded comments), Library by course + PDF reader with a study assistant on selected text, Exam Studio (MCQ/CQ/mixed, timer, autosave, auto-marked MCQ, review, leaderboards), notifications, light/dark theme, demo data. AI exam generation and CQ marking come with the AI update |
 | 12. Integration, evaluation, docs | ✅ end-to-end verified in a real browser; run and demo guide: [`docs/running-uninest.md`](docs/running-uninest.md); evaluation: `docs/rag-evaluation.md` |
 
 ## Prerequisites

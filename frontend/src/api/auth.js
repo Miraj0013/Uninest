@@ -51,3 +51,19 @@ export async function logout() {
     }
   }
 }
+
+/** Emails a reset link if the account exists. Resolves with Laravel's (always identical) message. */
+export async function forgotPassword(email) {
+  await ensureCsrfCookie()
+  return apiRequest('/api/auth/forgot-password', { method: 'POST', body: { email: normalizeEmail(email) }, notifyUnauthorized: false })
+}
+
+/** Sets a new password with the token from the emailed link. */
+export async function resetPassword({ token, email, password, passwordConfirmation }) {
+  await ensureCsrfCookie()
+  return apiRequest('/api/auth/reset-password', {
+    method: 'POST',
+    body: { token, email: normalizeEmail(email), password, password_confirmation: passwordConfirmation },
+    notifyUnauthorized: false,
+  })
+}

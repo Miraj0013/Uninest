@@ -45,6 +45,7 @@ export default function LoginPage() {
         <ErrorMessage message={error && !emailError && !error.fieldError?.('password') ? error.message : null} />
         <button type="submit" disabled={submitting}>{submitting ? 'Logging in…' : 'Log in'}</button>
       </form>
+      <p><Link to="/forgot-password">Forgot your password?</Link></p>
       <p>No account yet? <Link to="/register">Create one</Link></p>
     </main>
   )

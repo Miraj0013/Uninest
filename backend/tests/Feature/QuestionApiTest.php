@@ -62,6 +62,17 @@ class QuestionApiTest extends TestCase
 
     // --- asking --------------------------------------------------------------------------
 
+    public function test_history_can_be_filtered_to_one_material(): void
+    {
+        Queue::fake();
+        $both = $this->ask()->json('data.id');
+        $chemOnly = $this->ask([$this->chem->id], 'What is a covalent bond?')->json('data.id');
+
+        $this->getJson('/api/questions?document_id='.$this->bio->id)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $both);
+        $this->assertSame([$chemOnly, $both], array_column($this->getJson('/api/questions?document_id='.$this->chem->id)->json('data'), 'id'));
+        $this->getJson('/api/questions?document_id=abc')->assertStatus(422);
+    }
+
     public function test_ask_queues_one_job_and_answers_202(): void
     {
         Queue::fake();

@@ -4,8 +4,6 @@ import { listDocuments } from '../api/documents.js'
 import ErrorMessage from '../components/ErrorMessage.jsx'
 import Pagination from '../components/Pagination.jsx'
 import { usePolling } from '../hooks/usePolling.js'
-import SelectionBar from '../selection/SelectionBar.jsx'
-import { useSelection } from '../selection/SelectionContext.jsx'
 import DocumentRow from './DocumentRow.jsx'
 import { hasFilters, readQuery, writeQuery } from './filters.js'
 import MaterialFilters from './MaterialFilters.jsx'
@@ -30,7 +28,6 @@ export default function MaterialBrowser({ scope, catalog, listHeading, emptyText
   const [searchParams, setSearchParams] = useSearchParams()
   const { page, filters } = readQuery(searchParams)
   const [highlightId, setHighlightId] = useState(null)
-  const selection = useSelection()
   const queryKey = `${scope}?${searchParams.toString()}`
 
   const { data, error, loading, refresh } = usePolling(
@@ -55,8 +52,7 @@ export default function MaterialBrowser({ scope, catalog, listHeading, emptyText
     else setSearchParams({}) // newest first, no filters: the new document is on page 1
   }
 
-  function handleRemoved(id) {
-    selection.remove(id)
+  function handleRemoved() {
     refresh()
   }
 
@@ -69,7 +65,6 @@ export default function MaterialBrowser({ scope, catalog, listHeading, emptyText
       <section className="card" aria-labelledby="list-heading">
         <h2 id="list-heading">{listHeading}</h2>
         <MaterialFilters filters={filters} onChange={applyFilters} catalog={catalog} />
-        <SelectionBar />
         <ErrorMessage message={error ? `Could not load materials: ${error.message}` : null} />
         {loading && data === undefined && <p className="muted" role="status">Loading…</p>}
         {data && (
