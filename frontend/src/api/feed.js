@@ -16,8 +16,8 @@ function query(params) {
   return text ? `?${text}` : ''
 }
 
-export function listPosts({ page = 1, sort, search, author } = {}, { signal } = {}) {
-  return apiRequest(`/api/posts${query({ page, sort, search, author })}`, { signal })
+export function listPosts({ page = 1, sort, search, author, course_id: courseId } = {}, { signal } = {}) {
+  return apiRequest(`/api/posts${query({ page, sort, search, author, course_id: courseId })}`, { signal })
 }
 
 export async function getPost(postId, { signal } = {}) {

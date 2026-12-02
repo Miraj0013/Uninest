@@ -4,6 +4,8 @@ A study platform for university students: share and read course materials with a
 
 **All AI inference runs locally** using open-weight models. No external AI APIs (OpenAI, Claude, etc.) are used by the application.
 
+**Moving to another PC / continuing the project:** read [`HANDOVER.md`](HANDOVER.md) first.
+
 **Start here:** [`docs/running-uninest.md`](docs/running-uninest.md): setup, starting all services, a student guide, a demo checklist and known limitations. Server installation: [`docs/deployment.md`](docs/deployment.md).
 
 ## Architecture
@@ -52,6 +54,7 @@ Uninest/
 | 10. Material sharing | ✅ 10a–10c done: academic catalog (courses, sections, teachers; seeded), material metadata, shared/private visibility, browse and filter API, uploader anonymised on account deletion, questions about shared materials (10b), sharing UI with My materials / Explore, filters and catalog upload fields (10c) |
 | 11. LoRA fine-tuning on Colab | ✅ done outside this repo; fine-tuned GGUF in `models/finetuned/` (git-ignored) |
 | 13. Study platform redesign | ✅ community feed (posts, votes, threaded comments), Library by course + PDF reader with a study assistant on selected text, Exam Studio (MCQ/CQ/mixed, timer, autosave, auto-marked MCQ, review, leaderboards), notifications, light/dark theme, demo data. AI exam generation and CQ marking come with the AI update |
+| 14. Professional redesign | ✅ new design system (Inter + Noto Sans Bengali, light/dark), **English/Bangla switch**, dashboard with activity calendar, problem-set style Exam Studio with split-screen exam taking, forum-style Discuss, table-based Library, a full PDF reader (thumbnails, find, zoom, selection popover, chat assistant), profile page |
 | 12. Integration, evaluation, docs | ✅ end-to-end verified in a real browser; run and demo guide: [`docs/running-uninest.md`](docs/running-uninest.md); evaluation: `docs/rag-evaluation.md` |
 
 ## Prerequisites

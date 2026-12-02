@@ -26,7 +26,7 @@ export async function getDocument(id, { signal } = {}) {
 }
 
 /** Optional upload fields, as Laravel names them. */
-const UPLOAD_FIELDS = ['title', 'course_id', 'section_id', 'topic', 'material_type', 'visibility']
+const UPLOAD_FIELDS = ['title', 'course_id', 'new_course_code', 'new_course_title', 'section_id', 'section_number', 'topic', 'material_type', 'visibility']
 
 /**
  * Upload a PDF (multipart "file" + optional details: title, course_id, section_id, topic,

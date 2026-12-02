@@ -232,6 +232,9 @@ New posts, comments and exams share the `posting` rate limit (10 per minute per 
 
 ### Upload rules
 
+- Course: an existing `course_id`, **or** a new course typed as `new_course_code` (e.g. `CSE 4101`; letters + digits, normalized to "CSE 4101"; an existing code is reused) + `new_course_title`. Not both.
+- Section: an existing `section_id`, **or** just `section_number` (1–99), which finds or creates "Section n" for the course (sections are numbered per intake). A section needs a course.
+
 - `file`: required, content-type detected as `application/pdf` (from the file's content, not its name), `%PDF-` within the first 1024 bytes, at most **20 MiB** (`UNINEST_MAX_UPLOAD_KB`, default 20480). `title`: optional, ≤ 255 characters.
 - Over 20 MiB but under 25 MiB: `422 "The file failed to upload."` (PHP stops it). Over 25 MiB: `413 "The POST data is too large."`
 - The same file content (SHA-256) twice for the same user: `409` with `existing_document_id`. The database enforces this

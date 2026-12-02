@@ -5,6 +5,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\PostController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ExamController;
 use App\Http\Controllers\ExamAttemptController;
@@ -64,6 +65,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/attempts/{attempt}', [ExamAttemptController::class, 'show']);
     Route::put('/attempts/{attempt}/answers', [ExamAttemptController::class, 'save']);
     Route::post('/attempts/{attempt}/submit', [ExamAttemptController::class, 'submit']);
+
+    // Dashboard / profile numbers and activity calendar.
+    Route::get('/me/summary', [ProfileController::class, 'summary']);
 
     // Notification bell.
     Route::get('/notifications', [NotificationController::class, 'index']);

@@ -68,6 +68,6 @@ class CatalogTest extends TestCase
         $this->assertSame($sections, Section::count());
         $this->assertSame(0, Section::whereNull('teacher_id')->count());
         $this->assertSame('Dr. Farhana Rahman', Section::whereHas('course', fn ($q) => $q->where('code', 'CSE 2101'))
-            ->where('name', 'A')->first()->teacher->name);
+            ->where('name', '1')->first()->teacher->name);
     }
 }

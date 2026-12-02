@@ -1,0 +1,226 @@
+UNINEST AI SERVICE - TECHNICAL SUMMARY FOR ADDING AN AI EXAMINER
+=================================================================
+
+Date: 2026-11-29
+Scope: Current state of the code and docs only. No code was changed for this
+summary, and nothing was run against the real model. No new architecture is
+proposed here.
+
+
+1. EXISTING API ENDPOINTS (FastAPI on 127.0.0.1:8001)
+-----------------------------------------------------
+
+GET /health
+    File:    ai-service/app/api/health.py
+    Purpose: Liveness check.
+
+POST /documents/upload
+    File:    ai-service/app/api/documents.py
+    Purpose: Extracts page text from a PDF and returns it. Nothing is stored
+             or indexed.
+
+POST /rag/documents/{document_id}
+    File:    ai-service/app/api/rag.py
+    Purpose: Indexes one PDF: extract -> chunk -> MiniLM embeddings -> FAISS.
+             Re-indexing swaps the index atomically. A deleted ID returns
+             410 document_deleted.
+
+DELETE /rag/documents/{document_id}
+    File:    ai-service/app/api/rag.py
+    Purpose: Deletes an index (204, or 404 document_not_indexed). The ID is
+             retired and can never be used again.
+
+POST /rag/ask
+    File:    ai-service/app/api/rag.py
+    Purpose: Body {document_ids, question, top_k?}. Returns a cited answer or
+             a refusal, plus the retrieved passages.
+
+Routers are registered in ai-service/app/main.py. The service must run as
+exactly one process (enforced by ai-service/app/single_process.py).
+
+
+2. HOW THE FINE-TUNED QWEN MODEL IS LOADED AND INVOKED
+------------------------------------------------------
+
+- Python never loads the model. It runs in a separate llama-server process
+  (llama.cpp build b11960, CPU only) that is started by hand, as described
+  in docs/running-uninest.md:
+
+    LD_LIBRARY_PATH=tools/llama.cpp/b11960 ./tools/llama.cpp/b11960/llama-server \
+      -m models/finetuned/UniNest-Qwen2.5-1.5B-Q4_K_M.gguf -c 2048 -t 2 -np 1 \
+      --host 127.0.0.1 --port 8091
+
+- FastAPI calls it through LlamaServerClient in
+  ai-service/app/rag/llm_client.py:
+    * Calls POST {AI_LLM_URL}/v1/chat/completions (OpenAI-style messages),
+      standard library only.
+    * Always sends seed 42 and stream false; only local URLs are accepted.
+    * One request at a time (shared lock). If the lock is not free within
+      timeout_s, it raises LLMUnavailableError -> 503 llm_unavailable.
+    * Returns an LLMReply: text, finish_reason, token counts, seconds.
+    * Errors: LLMUnavailableError, LLMTimeoutError, LLMResponseError,
+      LLMConfigError. FakeLLM is used in tests.
+
+- Port mismatch: AI_LLM_URL defaults to http://127.0.0.1:8090 (the
+  base-model benchmark port). The fine-tuned model runs on 8091, so
+  AI_LLM_URL=http://127.0.0.1:8091 must be set.
+
+- The fine-tune was done outside this repo. notebooks/ holds only a README,
+  and nothing in the repo records the training data or the training task.
+
+- This one model is the only LLM. Today it is used only for RAG answering.
+
+
+3. HOW LARAVEL COMMUNICATES WITH THE AI SERVICE
+-----------------------------------------------
+
+- backend/app/Services/AiServiceClient.php is the only caller. Methods:
+  indexDocument(), deleteIndex(), ask(), health().
+    * Only http on localhost / 127.0.0.1 / [::1] is allowed, no redirects,
+      no proxy.
+    * Errors are AiServiceException (errorCode, retryable, status, reason,
+      aiCode).
+
+- Settings: backend/config/services.php, key uninest_ai:
+    UNINEST_AI_URL              default http://127.0.0.1:8011 (mock server)
+    UNINEST_AI_CONNECT_TIMEOUT  5 s
+    UNINEST_AI_INDEX_TIMEOUT    300 s
+    UNINEST_AI_ASK_TIMEOUT      300 s
+
+- Every call goes through queued jobs:
+    * App\Jobs\IndexDocument and App\Jobs\DeleteDocumentIndex
+      (queue "default").
+    * App\Jobs\AskQuestion (queue "questions", tries 1, timeout 330).
+
+- App\Services\AnswerTranslator checks that every passage and citation
+  belongs to the UUIDs that were sent, then maps them to Laravel IDs.
+
+- Each document has its own random ai_document_id UUID, which never appears
+  in Laravel API responses.
+
+- Timeout chain: HTTP 300 s < job 330 s < DB_QUEUE_RETRY_AFTER 400 s.
+  Worker: php artisan queue:work --queue=default,questions --timeout=330
+
+
+4. PDF RAG RETRIEVAL
+--------------------
+
+Indexing (ai-service/app/rag/indexing.py):
+- One folder per document: index.faiss, metadata.json, document.json.
+- Chunks: 1000 characters, 150 overlap, never cross a page
+  (ai-service/app/documents/chunker.py).
+- Chunk IDs: "{document_id}:{filename}#p{page}-c{index}".
+
+Retrieval (_retrieve in ai-service/app/rag/answering.py):
+  1. Embed the question once with MiniLM (all-MiniLM-L6-v2, 384 dims).
+  2. Search each listed document's FAISS index (IndexFlatIP = cosine) for
+     top_k hits.
+  3. Merge by score (ties by chunk_id) and keep the best top_k overall.
+  4. Keep only hits with score >= RAG_MIN_SCORE (0.30) as evidence.
+     No evidence -> refusal "no_relevant_sources" without calling the LLM.
+
+Selected materials: YES. document_ids can list up to 20 documents
+(AI_RAG_MAX_DOCUMENTS).
+
+Topics: NO. The AI service has no topic or course filter, no metadata
+filter and no page range. Course, section, topic and material type exist
+only in Laravel's documents table, so Laravel would have to turn them into
+a list of document IDs.
+
+Retrieval always starts from a query. There is no endpoint that returns all
+chunks of a document or a page.
+
+
+5. STRUCTURED JSON OUTPUT
+-------------------------
+
+Not supported today.
+- LlamaServerClient sends no response_format, json_schema or grammar.
+- The pipeline expects free text with [S1] citations: build_prompt asks for
+  a prose answer, and check_citations parses markers with a regex.
+- llama-server can constrain output to a JSON schema or grammar, but this
+  code never uses that, and it has not been checked on build b11960.
+
+
+6. MODEL LIMITATIONS, INFERENCE SPEED AND CONFIGURATION
+-------------------------------------------------------
+
+Model:
+- Fine-tuned Qwen2.5-1.5B-Instruct, Q4_K_M GGUF, about 986 MB.
+- Context at runtime: 2048 tokens (-c 2048).
+
+Speed:
+- Base-model benchmark at 6 threads: prompt about 50-70 tok/s, generation
+  about 5-8 tok/s (docs/llm-benchmark.md).
+- Runtime uses 2 threads to limit heat, so it is slower.
+- Answers take roughly 10-40 s, one at a time (docs/deployment.md).
+  Leave about 1 minute between questions for thermal reasons.
+
+Heat:
+- The CPU reaches 90-95 C under load. Real-model evaluations must go
+  through scripts/rag_eval_guarded.py. The thermal guard
+  (scripts/llm_thermal_guard.py) must never be modified.
+
+Quality:
+- The 1.5B model sometimes leaves out [S#] markers. Those answers are
+  withheld as "no_citations" (docs/running-uninest.md).
+- Citation checks only confirm that a cited label was in the prompt, never
+  that the passage supports the sentence (support_verified is always false).
+
+Other:
+- No OCR: scanned PDFs return 422 no_extractable_text.
+
+Relevant settings (ai-service/app/config.py):
+    AI_LLM_URL                 http://127.0.0.1:8090 (needs :8091)
+    AI_LLM_TIMEOUT_S           180
+    AI_LLM_MAX_TOKENS          256 (short for generating exams)
+    AI_LLM_TEMPERATURE         0
+    AI_RAG_TOP_K               3
+    AI_RAG_MAX_TOP_K           10
+    AI_RAG_MIN_SCORE           0.30 (experimental starting value)
+    AI_RAG_MAX_CONTEXT_CHARS   3000
+    AI_RAG_MAX_QUESTION_CHARS  1000
+    AI_RAG_MAX_DOCUMENTS       20
+    AI_CHUNK_SIZE / AI_CHUNK_OVERLAP   1000 / 150
+    AI_EMBEDDING_MODEL         sentence-transformers/all-MiniLM-L6-v2
+
+
+7. REUSABLE FUNCTIONS / MODULES FOR QUESTION GENERATION AND CQ EVALUATION
+-------------------------------------------------------------------------
+
+AI service:
+- llm_client.LlamaServerClient.generate(messages, max_tokens, temperature)
+  calls the model with any prompt. FakeLLM covers tests.
+- answering._retrieve(document_ids, question, top_k, model, index_root)
+  fetches evidence from selected documents.
+- indexing.load_document_index(document_id) gives direct access to
+  store.chunks (all chunks with page numbers), for when a whole document is
+  needed rather than a query.
+- embeddings.embedder.embed_texts() plus VectorStore.search() for
+  lower-level search (ai-service/app/search/vector_store.py).
+- From ai-service/app/rag/prompt.py:
+    * clean_question() cleans input.
+    * _neutralize() and _truncate() handle untrusted PDF text.
+    * The <<<SOURCE ...>>> block format and S1..Sn labelling are patterns
+      to copy.
+- citations.check_citations() validates [S#] references in generated text.
+- From ai-service/app/api/rag.py: error map and conventions,
+  run_in_threadpool, and the overridable dependencies (get_llm_client,
+  get_embedding_model, get_index_root).
+
+Evaluation and tooling:
+- ai-service/evaluation/rag_eval.py and scripts/rag_eval_guarded.py set the
+  pattern for testing with the real model under the thermal guard.
+- scripts/rag_mock_server.py serves the real app with fake models for
+  Laravel and React development.
+
+Laravel:
+- AiServiceClient (request(), send(), error mapping).
+- The AskQuestion job pattern: claim conditionally, re-check visibility,
+  save in one transaction.
+- Document::scopeVisibleTo($userId) limits material selection to documents
+  the user may see.
+- App\Services\ExamGrader already leaves non-empty CQ answers at
+  awarded_marks = null with the attempt "submitted", waiting for AI marking.
+- exams.source is reserved for "bot", and App\Notifications\
+  ActivityNotification can send notifications.

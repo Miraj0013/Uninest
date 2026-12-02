@@ -25,11 +25,11 @@ class CatalogSeeder extends Seeder
 
     /** code => [title, [section => teacher initials]] */
     public const COURSES = [
-        'CSE 1101' => ['Structured Programming Language', ['A' => 'MTH', 'B' => 'SA']],
-        'CSE 2101' => ['Data Structures', ['A' => 'FR', 'B' => 'MTH', 'C' => 'NJ']],
-        'CSE 2201' => ['Design and Analysis of Algorithms', ['A' => 'KI', 'B' => 'FR']],
-        'CSE 3101' => ['Database Management Systems', ['A' => 'NJ', 'B' => 'KI']],
-        'MAT 1101' => ['Differential and Integral Calculus', ['A' => 'SA']],
+        'CSE 1101' => ['Structured Programming Language', ['1' => 'MTH', '2' => 'SA']],
+        'CSE 2101' => ['Data Structures', ['1' => 'FR', '2' => 'MTH', '3' => 'NJ']],
+        'CSE 2201' => ['Design and Analysis of Algorithms', ['1' => 'KI', '2' => 'FR']],
+        'CSE 3101' => ['Database Management Systems', ['1' => 'NJ', '2' => 'KI']],
+        'MAT 1101' => ['Differential and Integral Calculus', ['1' => 'SA']],
     ];
 
     public function run(): void
@@ -43,7 +43,7 @@ class CatalogSeeder extends Seeder
             $course = Course::updateOrCreate(['code' => $code], ['title' => $title]);
             foreach ($sections as $name => $initials) {
                 Section::updateOrCreate(
-                    ['course_id' => $course->id, 'name' => $name],
+                    ['course_id' => $course->id, 'name' => (string) $name],  // PHP turns '1' keys into ints
                     ['teacher_id' => $teachers[$initials]->id],
                 );
             }

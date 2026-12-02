@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { votePost } from '../api/feed.js'
+import { useI18n } from '../i18n/I18nContext.jsx'
 
 /** ▲ score ▼. Clicking your current vote again removes it. You can't vote on your own post. */
 export default function VoteControl({ post, onChange }) {
+  const { t, num } = useI18n()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
@@ -21,14 +23,14 @@ export default function VoteControl({ post, onChange }) {
   }
 
   const disabled = busy || post.is_owner
-  const title = post.is_owner ? "You can't vote on your own post" : undefined
+  const title = post.is_owner ? t('discuss.own_vote') : undefined
   return (
-    <div className="vote" aria-label="Votes">
+    <div className="vote" aria-label={t('discuss.votes')}>
       <button type="button" className={`vote-btn${post.my_vote === 1 ? ' on' : ''}`} onClick={() => vote(1)} disabled={disabled}
-        aria-pressed={post.my_vote === 1} aria-label="Upvote" title={title}>▲</button>
-      <span className={`vote-score${post.score > 0 ? ' pos' : post.score < 0 ? ' neg' : ''}`} aria-label={`Score ${post.score}`}>{post.score}</span>
+        aria-pressed={post.my_vote === 1} aria-label={t('discuss.upvote')} title={title}>▲</button>
+      <span className={`vote-score${post.score > 0 ? ' pos' : post.score < 0 ? ' neg' : ''}`} aria-label={t('discuss.score', { score: post.score })}>{num(post.score)}</span>
       <button type="button" className={`vote-btn${post.my_vote === -1 ? ' on' : ''}`} onClick={() => vote(-1)} disabled={disabled}
-        aria-pressed={post.my_vote === -1} aria-label="Downvote" title={title}>▼</button>
+        aria-pressed={post.my_vote === -1} aria-label={t('discuss.downvote')} title={title}>▼</button>
       {error && <span className="error small" role="alert">{error}</span>}
     </div>
   )

@@ -5,6 +5,7 @@ import ErrorMessage from '../components/ErrorMessage.jsx'
 import PostForm from '../feed/PostForm.jsx'
 import VoteControl from '../feed/VoteControl.jsx'
 import { useCatalog } from '../hooks/useCatalog.js'
+import { useI18n } from '../i18n/I18nContext.jsx'
 import { authorName, initials, timeAgo } from '../utils/format.js'
 
 /** One post (/posts/:id) with votes and the threaded discussion. */
@@ -13,6 +14,7 @@ export default function PostPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const { courses } = useCatalog()
+  const { t, lang } = useI18n()
   const [post, setPost] = useState(null)
   const [error, setError] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -37,9 +39,9 @@ export default function PostPage() {
   }, [post, location.hash])
 
   if (error) {
-    return <main className="narrow-main"><p className="error" role="alert">{error.status === 404 ? 'This post no longer exists.' : `Could not load the post: ${error.message}`}</p><Link to="/">Back to the feed</Link></main>
+    return <main className="container narrow"><p className="error" role="alert">{error.status === 404 ? t('post.gone') : t('post.load_error', { message: error.message })}</p><Link to="/discuss">{t('post.back')}</Link></main>
   }
-  if (!post) return <main className="narrow-main"><p className="muted" role="status">Loading…</p></main>
+  if (!post) return <main className="container narrow"><p className="muted" role="status">{t('common.loading')}</p></main>
 
   async function save(values) {
     const updated = await updatePost(post.id, values)
@@ -50,7 +52,7 @@ export default function PostPage() {
   async function remove() {
     try {
       await deletePost(post.id)
-      navigate('/')
+      navigate('/discuss')
     } catch (apiError) {
       setError(apiError)
     }
@@ -66,36 +68,37 @@ export default function PostPage() {
     comments_count: keptAsDeleted ? post.comments_count : post.comments_count - 1,
   })
 
+  const name = authorName(post.author, t)
   return (
-    <main className="narrow-main">
-      <p className="small"><Link to="/">← Community</Link></p>
-      <article className="card post-full">
+    <main className="container narrow">
+      <p className="crumbs"><Link to="/discuss">{t('nav.discuss')}</Link>{post.course && <> / {post.course.code}</>}</p>
+      <article className="card article">
         {editing ? (
-          <PostForm initial={post} courses={courses} submitLabel="Save changes" onSave={save} onCancel={() => setEditing(false)} />
+          <PostForm initial={post} courses={courses} submitLabel={t('common.save_changes')} onSave={save} onCancel={() => setEditing(false)} />
         ) : (
-          <div className="post-card flat">
+          <div className="article-head">
             <VoteControl post={post} onChange={(p) => setPost({ ...post, ...p })} />
-            <div className="post-main">
-              <h1 className="post-title">{post.title}</h1>
-              <p className="post-meta muted small">
-                <span className="avatar sm" aria-hidden="true">{initials(authorName(post.author))}</span>
-                {authorName(post.author)} · {timeAgo(post.created_at)}
-                {post.updated_at !== post.created_at && ' · edited'}
-                {post.course && <> · <span className="chip">{post.course.code} {post.course.title}</span></>}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <h1 className="article-title">{post.title}</h1>
+              <p className="byline">
+                <span className="avatar sm" aria-hidden="true">{initials(name)}</span>
+                <strong>{name}</strong> · {timeAgo(post.created_at, lang)}
+                {post.updated_at !== post.created_at && ` · ${t('post.edited')}`}
+                {post.course && <span className="chip">{post.course.code} {post.course.title}</span>}
               </p>
-              <p className="post-body">{post.body}</p>
+              <p className="article-body">{post.body}</p>
               {post.is_owner && !confirming && (
                 <div className="actions">
-                  <button type="button" className="secondary" onClick={() => setEditing(true)}>Edit</button>
-                  <button type="button" className="secondary danger" onClick={() => setConfirming(true)}>Delete</button>
+                  <button type="button" className="secondary sm" onClick={() => setEditing(true)}>{t('common.edit')}</button>
+                  <button type="button" className="secondary danger sm" onClick={() => setConfirming(true)}>{t('common.delete')}</button>
                 </div>
               )}
               {confirming && (
-                <div className="confirm" role="alertdialog" aria-label="Delete this post?">
-                  <p>Delete this post and all its comments? This can’t be undone.</p>
+                <div className="confirm" role="alertdialog" aria-label={t('post.delete_title')}>
+                  <p>{t('post.delete_text')}</p>
                   <div className="actions">
-                    <button type="button" className="danger" onClick={remove}>Yes, delete</button>
-                    <button type="button" className="secondary" onClick={() => setConfirming(false)}>Cancel</button>
+                    <button type="button" className="danger" onClick={remove}>{t('common.yes_delete')}</button>
+                    <button type="button" className="secondary" onClick={() => setConfirming(false)}>{t('common.cancel')}</button>
                   </div>
                 </div>
               )}
@@ -105,7 +108,7 @@ export default function PostPage() {
       </article>
 
       <section className="card" id="comments" aria-labelledby="comments-heading">
-        <h2 id="comments-heading">{post.comments_count} {post.comments_count === 1 ? 'comment' : 'comments'}</h2>
+        <h2 id="comments-heading">{t('common.comments', { count: post.comments_count })}</h2>
         <CommentForm postId={post.id} onAdded={addToThread} />
         <CommentThread postId={post.id} comments={buildThread(comments)} onAdded={addToThread} onRemoved={removeFromThread} />
       </section>
@@ -114,6 +117,7 @@ export default function PostPage() {
 }
 
 function CommentForm({ postId, parentId = null, onAdded, onCancel, autoFocus = false }) {
+  const { t } = useI18n()
   const [body, setBody] = useState('')
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -133,7 +137,7 @@ function CommentForm({ postId, parentId = null, onAdded, onCancel, autoFocus = f
     }
   }
 
-  const label = parentId ? 'Your reply' : 'Add a comment'
+  const label = parentId ? t('post.your_reply') : t('post.add_comment')
   const fieldId = parentId ? `reply-to-${parentId}` : 'new-comment' // not comment-N: those ids are the comments' anchors
   return (
     <form onSubmit={submit} className="comment-form" noValidate>
@@ -142,15 +146,16 @@ function CommentForm({ postId, parentId = null, onAdded, onCancel, autoFocus = f
         onChange={(e) => setBody(e.target.value)} autoFocus={autoFocus} />
       <ErrorMessage message={error} />
       <div className="actions">
-        <button type="submit" disabled={saving || !body.trim()}>{saving ? 'Sending…' : parentId ? 'Reply' : 'Comment'}</button>
-        {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
+        <button type="submit" className={parentId ? 'sm' : undefined} disabled={saving || !body.trim()}>{saving ? t('common.sending') : parentId ? t('post.reply') : t('post.comment')}</button>
+        {onCancel && <button type="button" className="secondary sm" onClick={onCancel}>{t('common.cancel')}</button>}
       </div>
     </form>
   )
 }
 
 function CommentThread({ postId, comments, onAdded, onRemoved, depth = 0 }) {
-  if (comments.length === 0) return depth === 0 ? <p className="muted small">No comments yet. Be the first to reply.</p> : null
+  const { t } = useI18n()
+  if (comments.length === 0) return depth === 0 ? <p className="muted small">{t('post.no_comments')}</p> : null
   return (
     <ul className={depth === 0 ? 'thread' : 'thread nested'}>
       {comments.map((comment) => (
@@ -161,6 +166,7 @@ function CommentThread({ postId, comments, onAdded, onRemoved, depth = 0 }) {
 }
 
 function CommentItem({ postId, comment, onAdded, onRemoved, depth }) {
+  const { t, lang } = useI18n()
   const [replying, setReplying] = useState(false)
   const [error, setError] = useState(null)
   const deleted = comment.author === null && comment.body === '[deleted]'
@@ -177,14 +183,14 @@ function CommentItem({ postId, comment, onAdded, onRemoved, depth }) {
 
   return (
     <li id={`comment-${comment.id}`} className="comment">
-      <p className="post-meta muted small">
-        <span className="avatar sm" aria-hidden="true">{initials(authorName(comment.author))}</span>
-        <strong>{authorName(comment.author)}</strong> · {timeAgo(comment.created_at)}
+      <p className="byline">
+        <span className="avatar sm" aria-hidden="true">{initials(authorName(comment.author, t))}</span>
+        <strong>{authorName(comment.author, t)}</strong> · {timeAgo(comment.created_at, lang)}
       </p>
       <p className={`comment-body${deleted ? ' muted' : ''}`}>{comment.body}</p>
       <div className="comment-actions small">
-        {depth < 6 && !deleted && <button type="button" className="link-button" onClick={() => setReplying(!replying)}>Reply</button>}
-        {comment.is_owner && <button type="button" className="link-button" onClick={remove}>Delete</button>}
+        {depth < 6 && !deleted && <button type="button" className="link-button" onClick={() => setReplying(!replying)}>{t('post.reply')}</button>}
+        {comment.is_owner && <button type="button" className="link-button" onClick={remove}>{t('common.delete')}</button>}
         {error && <span className="error" role="alert">{error}</span>}
       </div>
       {replying && <CommentForm postId={postId} parentId={comment.id} onAdded={onAdded} onCancel={() => setReplying(false)} autoFocus />}

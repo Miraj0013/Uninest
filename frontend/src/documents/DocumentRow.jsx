@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { deleteDocument, downloadDocument, reindexDocument } from '../api/documents.js'
 import { canReindex, catalogLine, displayName, formatBytes, materialTypeLabel, reindexLabel, statusInfo } from './status.js'
 import { saveFile } from './saveFile.js'
+import { useI18n } from '../i18n/I18nContext.jsx'
 
 /**
  * One material with its catalog details, uploader or visibility, status and actions.
@@ -12,6 +13,7 @@ import { saveFile } from './saveFile.js'
  * `onRemoved(id)` tells it the document is gone (deleted here, or already gone: 404).
  */
 export default function DocumentRow({ document, highlighted = false, onChanged, onRemoved }) {
+  const { t } = useI18n()
   const [busy, setBusy] = useState(null) // 'download' | 'reindex' | 'delete'
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState(null)
@@ -78,35 +80,35 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
         {catalog && <div className="small">{catalog}</div>}
         {(document.topic || type) && (
           <div className="small">
-            {type && <span className="chip">{type}</span>}
+            {type && <span className="chip">{t(type)}</span>}
             {document.topic && <span> {document.topic}</span>}
           </div>
         )}
         <div className="muted small">
           {formatBytes(document.size_bytes)}
           {owner
-            ? <> · <span className={`badge ${document.visibility === 'private' ? 'idle' : 'ok'}`}>{document.visibility === 'private' ? 'Private' : 'Shared'}</span></>
-            : <> · Shared by {document.uploader?.name ?? 'a former student'}</>}
+            ? <> · <span className={`badge ${document.visibility === 'private' ? 'idle' : 'ok'}`}>{document.visibility === 'private' ? t('Private') : t('Shared')}</span></>
+            : <> · {t('Shared by')} {document.uploader?.name ?? t('a former student')}</>}
         </div>
         <div>
-          <span className={`badge ${status.tone}`}>{status.label}</span>
+          <span className={`badge ${status.tone}`}>{t(status.label)}</span>
           {status.detail && <span className="small"> {status.detail}</span>}
         </div>
       </div>
 
       <div className="actions">
-        {readable && <Link className="button-link" to={`/materials/${document.id}`} aria-label={`Read ${name}`}>Read</Link>}
+        {readable && <Link className="button-link" to={`/materials/${document.id}`} aria-label={`Read ${name}`}>{t('Read')}</Link>}
         {owner && canReindex(document) && (
           <button type="button" className="secondary" onClick={reindex} disabled={busy !== null}>
-            {busy === 'reindex' ? 'Starting…' : reindexLabel(document)}
+            {busy === 'reindex' ? t('Starting…') : t(reindexLabel(document))}
           </button>
         )}
         <button type="button" className="secondary" onClick={download} disabled={busy !== null}>
-          {busy === 'download' ? 'Downloading…' : 'Download'}
+          {busy === 'download' ? t('Downloading…') : t('Download')}
         </button>
         {owner && !confirming && (
           <button ref={deleteRef} type="button" className="secondary danger" onClick={() => setConfirming(true)} disabled={busy !== null}>
-            Delete
+            {t('Delete')}
           </button>
         )}
       </div>
@@ -123,10 +125,10 @@ export default function DocumentRow({ document, highlighted = false, onChanged, 
           </p>
           <div className="actions">
             <button type="button" className="danger" onClick={remove} disabled={busy !== null}>
-              {busy === 'delete' ? 'Deleting…' : 'Yes, delete'}
+              {busy === 'delete' ? t('Deleting…') : t('Yes, delete')}
             </button>
             <button ref={cancelRef} type="button" className="secondary" onClick={() => setConfirming(false)} disabled={busy !== null}>
-              Cancel
+              {t('Cancel')}
             </button>
           </div>
         </div>

@@ -128,11 +128,13 @@ class PostController extends Controller
         $title = Str::limit($post->title, 60);
         $notified = [];
         if ($parent?->user && $parent->user_id !== $user->id) {
-            $parent->user->notify(new ActivityNotification('comment_reply', "{$user->name} replied to your comment on \"{$title}\"", $url));
+            $parent->user->notify(new ActivityNotification('comment_reply', "{$user->name} replied to your comment on \"{$title}\"", $url,
+                ['actor' => $user->name, 'subject' => $title]));
             $notified[] = $parent->user_id;
         }
         if ($post->user && $post->user_id !== $user->id && ! in_array($post->user_id, $notified, true)) {
-            $post->user->notify(new ActivityNotification('post_comment', "{$user->name} commented on your post \"{$title}\"", $url));
+            $post->user->notify(new ActivityNotification('post_comment', "{$user->name} commented on your post \"{$title}\"", $url,
+                ['actor' => $user->name, 'subject' => $title]));
         }
 
         return response()->json(['data' => self::presentComment($comment, $user->id)], 201);

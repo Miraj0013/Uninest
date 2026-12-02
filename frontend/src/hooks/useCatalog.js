@@ -3,10 +3,11 @@ import { getCourses, getTeachers } from '../api/catalog.js'
 
 /**
  * Loads courses (with sections) and teachers once for a page.
- * Returns { courses, teachers, loading, error }; lists are empty until loaded.
+ * Returns { courses, teachers, loading, error, reload }; lists are empty until loaded.
  */
 export function useCatalog() {
   const [state, setState] = useState({ courses: [], teachers: [], loading: true, error: null })
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -17,7 +18,8 @@ export function useCatalog() {
         setState({ courses: [], teachers: [], loading: false, error })
       })
     return () => controller.abort()
-  }, [])
+  }, [version])
 
-  return state
+  // reload(): fetch again, e.g. after an upload added a new course or section.
+  return { ...state, reload: () => setVersion((v) => v + 1) }
 }

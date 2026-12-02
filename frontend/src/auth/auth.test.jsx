@@ -25,7 +25,7 @@ describe('protected pages and the session', () => {
 
     renderApp('/login')
 
-    expect(await screen.findByRole('heading', { name: 'Community' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Continue studying' })).toBeTruthy()
     expect(screen.getByTitle('ada@example.test').textContent).toBe('Ada')
   })
 
@@ -37,7 +37,7 @@ describe('protected pages and the session', () => {
       ...homeRoutes,
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Community' })
+    await screen.findByRole('heading', { name: 'Continue studying' })
 
     await act(async () => { await apiRequest('/api/questions').catch(() => {}) })  // e.g. the session expired
 
@@ -58,7 +58,7 @@ describe('protected pages and the session', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret123' } })
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
-    expect(await screen.findByRole('heading', { name: 'Community' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Continue studying' })).toBeTruthy()
     expect(calls.some((c) => c.path === '/sanctum/csrf-cookie')).toBe(true)
   })
 
@@ -70,9 +70,10 @@ describe('protected pages and the session', () => {
       'POST /api/auth/logout': () => new Response(null, { status: 204 }),
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Community' })
+    await screen.findByRole('heading', { name: 'Continue studying' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Log out/ }))
 
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy()
     const logoutCall = calls.find((c) => c.path === '/api/auth/logout')
@@ -87,9 +88,10 @@ describe('protected pages and the session', () => {
       'POST /api/auth/logout': () => { throw new TypeError('Failed to fetch') },
     })
     renderApp('/')
-    await screen.findByRole('heading', { name: 'Community' })
+    await screen.findByRole('heading', { name: 'Continue studying' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Log out/ }))
 
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('Cannot reach the UniNest server. Is it running?')
@@ -178,6 +180,6 @@ describe('login and register forms', () => {
     expect(await screen.findByText('The email has already been taken.')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
-    expect(await screen.findByRole('heading', { name: 'Community' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Continue studying' })).toBeTruthy()
   })
 })

@@ -108,7 +108,8 @@ class DemoSeeder extends Seeder
         $this->attempt($grader, $mim, $sorting, [0, 2, 0, 1, 1], 420);
         $this->attempt($grader, $arif, $pert, [1, 0], 600, ['Forward pass computes earliest times, backward pass latest times; zero slack = critical.']);
 
-        $nadia->notify(new ActivityNotification('post_comment', 'Arif Hossain commented on your post "How I finally understood PERT and the critical path"', "/posts/{$created[0]->id}#comment-{$c1->id}"));
+        $nadia->notify(new ActivityNotification('post_comment', 'Arif Hossain commented on your post "How I finally understood PERT and the critical path"', "/posts/{$created[0]->id}#comment-{$c1->id}",
+            ['actor' => $arif->name, 'subject' => 'How I finally understood PERT and the critical path']));
         $this->command?->info('Demo data created. Log in as nadia@uninest.test (or arif / mim / tahmid) with password '.self::PASSWORD);
     }
 

@@ -44,10 +44,10 @@ describe('browsing and starting', () => {
   it('lists exams with their format, time and your result', async () => {
     serve({ 'GET /api/exams': () => page([makeExam(), makeExam({ id: 8, title: 'DB written', format: 'cq', my_attempt: { id: 3, status: 'graded', score: 8, max_score: 10 } })]) })
     renderApp('/exams')
-    const card = (await screen.findByText('Sorting quiz')).closest('li')
+    const card = (await screen.findByText('Sorting quiz')).closest('tr')
     expect(within(card).getByText('MCQ only')).toBeTruthy()
     expect(within(card).getByText('10 min')).toBeTruthy()
-    expect(within(screen.getByText('DB written').closest('li')).getByText('Your score 8/10')).toBeTruthy()
+    expect(within(screen.getByText('DB written').closest('tr')).getByText('Your score 8/10')).toBeTruthy()
   })
 
   it('starts after a warning about the timer and opens the attempt', async () => {
@@ -58,9 +58,11 @@ describe('browsing and starting', () => {
       'GET /api/attempts/30': () => json(200, { data: attempt() }),
     })
     renderApp('/exams/7')
+    fireEvent.click(await screen.findByRole('tab', { name: /Leaderboard/ }))
     expect(await screen.findByText('Cara')).toBeTruthy()
     expect(screen.getByText('1:35')).toBeTruthy()
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start exam' }))
     expect(screen.getByRole('alertdialog').textContent).toContain('one attempt')
     fireEvent.click(screen.getByRole('button', { name: 'Begin now' }))
@@ -93,8 +95,10 @@ describe('taking an exam', () => {
     })
     renderApp('/attempts/30')
     fireEvent.click(await screen.findByLabelText(/4$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Question 2' })) // one question at a time
     fireEvent.change(screen.getByLabelText('Your answer to question 2'), { target: { value: 'A function calling itself' } })
-    expect(screen.getByText('2/2 answered')).toBeTruthy()
+    expect(screen.getByText(/2\/2 answered/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Question 1, answered' })).toBeTruthy()
 
     await vi.waitFor(() => expect(screen.getByText('✓ Saved')).toBeTruthy(), { timeout: AUTOSAVE_MS + 2000 })
     expect(body(calls.find((c) => c.method === 'PUT')).answers).toEqual([
@@ -108,7 +112,7 @@ describe('taking an exam', () => {
     expect(screen.getByText('Awaiting marking')).toBeTruthy()
     expect(screen.getByText(/correct answer/)).toBeTruthy()
     expect(screen.getByText('Self-reference with a base case.')).toBeTruthy()
-    expect(screen.getByText('Basic addition.')).toBeTruthy()
+    expect(screen.getByText(/Basic addition\./)).toBeTruthy()
   }, 8000)
 
   it('submits by itself when the time is up', async () => {
@@ -133,7 +137,7 @@ describe('creating an exam', () => {
     })
     renderApp('/exams/new')
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Week 3 quiz' } })
-    fireEvent.change(screen.getByLabelText('Question types'), { target: { value: 'mixed' } })
+    fireEvent.click(screen.getByRole('radio', { name: /MCQ \+ CQ/ }))
     fireEvent.change(screen.getByLabelText('Time limit (minutes)'), { target: { value: '15' } })
 
     const q1 = screen.getByRole('region', { name: 'Question 1' })

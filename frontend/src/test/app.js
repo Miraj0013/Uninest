@@ -8,10 +8,28 @@ export const page = (data, { total = data.length, lastPage = 1, current = 1 } = 
 /** The bell polls on every logged-in page. */
 export const notificationRoutes = { 'GET /api/notifications': () => json(200, { data: [], unread_count: 0 }) }
 
-/** Everything the home page (feed + exam sidebar) loads, empty. */
+/** A GET /api/me/summary answer (12 weeks of activity, nothing done yet unless overridden). */
+export function summary(overrides = {}) {
+  const today = new Date()
+  const activity = Array.from({ length: 84 }, (_, i) => {
+    const day = new Date(today)
+    day.setDate(today.getDate() - (83 - i))
+    return { date: day.toISOString().slice(0, 10), count: 0 }
+  })
+  return {
+    name: 'Ada', member_since: '2026-11-01T00:00:00+00:00',
+    uploads: { total: 0, shared: 0, ready: 0 }, exams: { created: 0, taken: 0, average_percent: null },
+    community: { posts: 0, comments: 0, votes_received: 0 }, questions_asked: 0, activity, recent_attempts: [],
+    ...overrides,
+  }
+}
+
+/** Everything the home dashboard (and the feed / exam pages) loads, empty. */
 export const homeRoutes = {
   'GET /api/posts': () => page([]),
   'GET /api/exams': () => page([]),
+  'GET /api/documents': () => page([]),
+  'GET /api/me/summary': () => json(200, { data: summary() }),
   ...notificationRoutes,
   ...catalogRoutes,
 }

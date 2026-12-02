@@ -7,6 +7,8 @@ import ExamDetailPage from './pages/ExamDetailPage.jsx'
 import ExamEditorPage from './pages/ExamEditorPage.jsx'
 import ExamsPage from './pages/ExamsPage.jsx'
 import FeedPage from './pages/FeedPage.jsx'
+import HomePage from './pages/HomePage.jsx'
+import ProfilePage from './pages/ProfilePage.jsx'
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx'
 import LibraryPage from './pages/LibraryPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
@@ -26,7 +28,9 @@ export default function App() {
         <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-        <Route path="/" element={auth(<FeedPage />)} />
+        <Route path="/" element={auth(<HomePage />)} />
+        <Route path="/discuss" element={auth(<FeedPage />)} />
+        <Route path="/profile" element={auth(<ProfilePage />)} />
         <Route path="/posts/:id" element={auth(<PostPage />)} />
         <Route path="/library" element={auth(<LibraryPage />)} />
         <Route path="/materials/:id" element={auth(<ReaderPage />)} />

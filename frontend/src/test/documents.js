@@ -46,11 +46,11 @@ export const emptyDocuments = () => documentsPage([], { total: 0 })
 /** GET /api/courses and /api/teachers answers (Laravel's CourseResource / TeacherResource). */
 export const COURSES = [
   { id: 1, code: 'CSE 2101', title: 'Data Structures', sections: [
-    { id: 11, name: 'A', teacher: { id: 101, name: 'Dr. Farhana Rahman', initials: 'FR' } },
-    { id: 12, name: 'B', teacher: { id: 102, name: 'Md. Tanvir Hasan', initials: 'MTH' } },
+    { id: 11, name: '1', teacher: { id: 101, name: 'Dr. Farhana Rahman', initials: 'FR' } },
+    { id: 12, name: '2', teacher: { id: 102, name: 'Md. Tanvir Hasan', initials: 'MTH' } },
   ] },
   { id: 2, code: 'CSE 2201', title: 'Algorithms', sections: [
-    { id: 21, name: 'A', teacher: null },
+    { id: 21, name: '1', teacher: null },
   ] },
 ]
 export const TEACHERS = [

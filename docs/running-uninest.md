@@ -37,7 +37,7 @@ LD_LIBRARY_PATH=tools/llama.cpp/b11960 ./tools/llama.cpp/b11960/llama-server \
   -m models/finetuned/UniNest-Qwen2.5-1.5B-Q4_K_M.gguf -c 2048 -t 2 -np 1 --host 127.0.0.1 --port 8091
 
 # 2. AI service: exactly ONE process (no --workers)
-cd ai-service && AI_LLM_URL=http://127.0.0.1:8091 uv run uvicorn app.main:app --port 8001
+cd ai-service && AI_LLM_URL=http://127.0.0.1:8091 AI_LLM_TIMEOUT_S=120 uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 # 3. Laravel API: always through serve.sh (20 MB uploads)
 backend/serve.sh
@@ -67,37 +67,50 @@ After changing `backend/.env`, restart the Laravel server and the queue worker.
 
 ## 3. Using UniNest (student guide)
 
-The top bar has four sections, a **theme switch** (◐ system → ☀ light → ☾ dark, remembered in this
-browser), the **notification bell** and your account. **Forgot your password?** on the login page emails a
-reset link that works for 60 minutes. In local development the link is written to
-`backend/storage/logs/laravel.log` instead of being emailed.
+The top bar has **Home, Library, Exam Studio and Discuss**. On the right:
+- the **EN | বাং** language switch: the whole interface in English or Bangla, with Bangla digits; the
+  choice is remembered in this browser;
+- the **theme** button: system → light → dark;
+- the **notification bell**;
+- your **account menu**: Profile, My uploads, My exams and Log out.
 
-1. **Home (community feed).** Read and write blog posts, vote them ▲/▼ (not your own), and discuss in
-   threaded comments. Use the tabs for newest, top rated and your own posts, or search. The sidebar lists
-   the latest exams. You get a notification when someone comments on your post or replies to your comment.
-2. **Library.** Every shared material, organised by course (left), then section and material type, with
-   search. **Read** opens a material in the **reader**:
-   - The PDF opens in the page, with zoom. Select text with the mouse, and the **study assistant** on the
-     right offers *Explain this*, *How to solve it* and *Key terms*.
-   - *Notes on page N* asks for study notes on the page you are reading. You can also type your own question.
-   - Answers come only from that material and cite its pages; **Go to page N** jumps there. Your earlier
-     questions about the material are listed below. Answers need the AI service. If no passage supports
-     an answer, the assistant says *"I don't know based on the provided documents."* and shows the passages
-     it found.
-3. **Exam Studio.** Practice exams made by students:
+**Forgot your password?** on the login page emails a reset link that works for 60 minutes. In local
+development the link is written to `backend/storage/logs/laravel.log` instead of being emailed.
+
+1. **Home (dashboard).** A greeting, your numbers (materials shared, exams taken, average score,
+   questions asked), *Continue studying* (materials to open), *Trending discussions*, a 12-week **study
+   activity** calendar and *Exams to try*.
+2. **Library.** Every shared material, organised by course (left), then by section (pills) and material
+   type (tabs), shown as a table with search. **Read** opens the **reader**:
+   - **Toolbar:** previous/next, a page number box, zoom (fit width, fit page, 50–200 %), the page
+     thumbnails panel, **Find** (search every page, with highlighted snippets), download and full screen.
+   - **Select text** with the mouse: a small toolbar appears above it with *Explain*, *How to solve*,
+     *Key terms*, *Ask…* and *Copy*.
+   - **Study assistant** (right panel, chat style): page buttons (*Notes on page N*, *Explain page N*), your
+     own questions, and a *History* tab. Answers come only from that material and cite its pages; **Go to
+     page N** jumps there. Answers need the AI service and model, and come back in English. If no passage
+     supports an answer, the assistant says *"I don't know based on the provided documents."* and shows
+     the passages it found.
+3. **Exam Studio.** A problem-set list (status ✓, title, format, questions, time, taken), quick-start
+   tiles and your progress ring:
    - **Create:** MCQ only, CQ (written) only, or both; a time limit; public (anyone, with a leaderboard)
      or private (only you). MCQ questions need options and the correct answer; CQ questions can have a
-     model answer. Each question can have marks and an explanation. AI-generated exams are shown as
-     *coming soon*.
-   - **Take:** you get one attempt. The timer in the corner keeps running if you leave; answers save
-     automatically, and the exam submits itself when time is up (the server enforces the deadline).
-   - **Review:** MCQ answers are marked at once, with the correct option and explanation. Written answers
-     show the model answer and wait for AI marking, which is added with the AI update.
+     model answer. Each question can have marks and an explanation. An outline on the right shows the
+     questions and total marks. AI-generated exams are shown as *coming soon*.
+   - **Exam page:** an *Overview* (rules, start) tab and a *Leaderboard* tab.
+   - **Take:** a split screen with the question on the left and your answer on the right, a question
+     rail and the timer in the top bar. You get one attempt; answers save automatically, the timer keeps
+     running if you leave, and the exam submits itself when time is up (the server enforces the deadline).
+   - **Review:** a score ring and one expandable row per question. MCQ answers are marked at once, with
+     the correct option and explanation. Written answers show the model answer and wait for AI marking.
    - **Leaderboard:** the highest score ranks first; on equal scores, the faster student ranks first.
      The author gets a notification when someone finishes their exam.
-4. **My uploads.** Upload a PDF (max 20 MB), optionally with a course, section, topic and material type.
-   Choose **Shared** (everyone can find and read it) or **Private** (only you). The status goes
-   *Waiting → Indexing → Ready*. Only the uploader can re-index or delete a material.
+4. **Discuss.** A forum with sort and course filters on the left, compact topic rows (votes, excerpt, reply
+   count), threaded comments and notifications for replies.
+5. **Profile** (account menu). Your study numbers, activity calendar and recent exam results.
+6. **My uploads** (account menu). Upload a PDF (max 20 MB) with a course, section, topic and type, as
+   **Shared** or **Private**. The status goes *Waiting → Indexing → Ready*. Only the uploader can re-index
+   or delete a material.
 
 ## 4. Demonstration
 
@@ -118,15 +131,17 @@ three yourself, as one of the demo students.
 - [ ] `curl -s http://localhost:8000/api/health` shows `"database":"ok"`. For the assistant, it should also
       show `"ai_service":"ok"`.
 - [ ] Log in as **Nadia**. The bell shows unread notifications; open one and it jumps to the comment.
-- [ ] **Home:** upvote Tahmid's post, open Nadia's PERT post and reply to a comment. Switch the theme
-      to light and back.
+- [ ] **Home:** the dashboard shows Nadia's numbers and activity. Click **বাং**: the whole interface switches
+      to Bangla, numbers included; switch back with **EN**. Toggle the theme.
+- [ ] **Discuss:** upvote Tahmid's post, open Nadia's PERT post and reply to a comment.
 - [ ] **Exam Studio:** open *Sorting algorithms speed quiz* and look at the leaderboard (🥇 Nadia
       10/10). Create a short mixed exam (2 MCQ + 1 CQ, 5 minutes, public).
 - [ ] Log in as **Arif**. Take the new exam: the timer runs in the corner and answers autosave. Submit
       and look at the review (MCQ marked, CQ *awaiting marking*). Nadia now has a notification.
 - [ ] **My uploads:** upload a lecture PDF as *Shared* with a course; it reaches **Ready**.
-- [ ] **Library:** pick the course, open the material with **Read**, select a sentence and click
-      *Explain this* (needs the AI service and model; see section 2 for the heat warning).
+- [ ] **Library:** pick the course, open the material with **Read**. Use the thumbnails, the page box,
+      zoom and **Find**. Select a sentence: the popover offers *Explain*. That needs the AI service and the
+      model; see section 2 for the heat warning.
 - [ ] Log in as **Mim**: Arif's shared PDF is in the Library, but a *Private* upload is not.
 
 Verified on 2026-11-15 in a real browser, with the demo data. Without the AI service running, the

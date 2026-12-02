@@ -3,21 +3,26 @@ import { getDocument, uploadDocument } from '../api/documents.js'
 import ErrorMessage from '../components/ErrorMessage.jsx'
 import FormField from '../components/FormField.jsx'
 import { checkUpload, displayName, MATERIAL_TYPES, statusInfo } from './status.js'
+import { useI18n } from '../i18n/I18nContext.jsx'
 
 const NO_CATALOG = { courses: [], teachers: [], loading: false, error: null }
-const DETAIL_FIELDS = ['course_id', 'section_id', 'teacher_id', 'topic', 'material_type', 'visibility']
+const DETAIL_FIELDS = ['course_id', 'new_course_code', 'new_course_title', 'section_number', 'section_id', 'teacher_id', 'topic', 'material_type', 'visibility']
+/** The course select's value for "add a course that isn't listed". */
+export const NEW_COURSE = 'new'
 
 /**
- * Upload one PDF with optional details: title, course, section (its teacher is filled in by
- * Laravel and shown here), lecture/topic, material type and visibility (shared by default).
+ * Upload one PDF with optional details: title, course (an existing one, or a new one typed as code +
+ * title), section number (Laravel creates "Section n" if needed and fills in its teacher when known),
+ * lecture/topic, material type and visibility (shared by default).
  * Quick checks run first (convenience only); Laravel's validation is authoritative and its
  * messages are shown under the fields. A warning about other students' shared copies of the
  * same file in the course never blocks the upload.
  */
-export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
+export default function UploadForm({ onUploaded, onCatalogChanged, catalog = NO_CATALOG }) {
+  const { t } = useI18n()
   const [file, setFile] = useState(null)
   const [title, setTitle] = useState('')
-  const [details, setDetails] = useState({ course_id: '', section_id: '', topic: '', material_type: '', visibility: 'shared' })
+  const [details, setDetails] = useState({ course_id: '', new_course_code: '', new_course_title: '', section_number: '', topic: '', material_type: '', visibility: 'shared' })
   const [copiesWarning, setCopiesWarning] = useState(null)
   const [phase, setPhase] = useState('idle') // idle | uploading | processing
   const [progress, setProgress] = useState(0)
@@ -40,7 +45,13 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
     setPhase('uploading')
     setProgress(0)
     try {
-      const { document, duplicatesInCourse } = await uploadDocument(file, { title, ...details }, {
+      const adding = details.course_id === NEW_COURSE
+      const payload = {
+        title, topic: details.topic, material_type: details.material_type, visibility: details.visibility,
+        section_number: details.section_number,
+        ...(adding ? { new_course_code: details.new_course_code, new_course_title: details.new_course_title } : { course_id: details.course_id }),
+      }
+      const { document, duplicatesInCourse } = await uploadDocument(file, payload, {
         signal: controllerRef.current.signal,
         onProgress: (fraction) => {
           setProgress(fraction)
@@ -49,7 +60,9 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
       })
       setFile(null)
       setTitle('')
-      setDetails((d) => ({ ...d, topic: '' }))  // keep course, section, type and visibility for the next file
+      // Keep course, section, type and visibility for the next file; a just-added course is now in the list.
+      setDetails((d) => ({ ...d, topic: '', ...(adding && document.course ? { course_id: String(document.course.id), new_course_code: '', new_course_title: '' } : {}) }))
+      if (adding || details.section_number) onCatalogChanged?.()
       setInputKey((k) => k + 1)
       if (duplicatesInCourse.length > 0) {
         const n = duplicatesInCourse.length
@@ -79,8 +92,8 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
     } else if (apiError.status === 422 && ['file', 'title', ...DETAIL_FIELDS].some((f) => apiError.fieldError(f))) {
       const errors = {}
       for (const field of ['file', 'title', ...DETAIL_FIELDS]) errors[field] = apiError.fieldError(field)
-      // A teacher error belongs to the section choice (the teacher comes from it).
-      errors.section_id ??= errors.teacher_id
+      // Section and teacher errors belong to the section number (the teacher comes from the section).
+      errors.section_number ??= errors.section_id ?? errors.teacher_id
       setFieldErrors(errors)
     } else if (apiError.status === 413) {
       setFieldErrors({ file: 'File too large (max 20 MB).' })
@@ -91,10 +104,9 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
 
   const busy = phase !== 'idle'
   const course = catalog.courses.find((c) => String(c.id) === details.course_id)
-  const section = course?.sections.find((s) => String(s.id) === details.section_id)
-  const setDetail = (key) => (event) => setDetails((d) => ({
-    ...d, [key]: event.target.value, ...(key === 'course_id' ? { section_id: '' } : {}),
-  }))
+  const adding = details.course_id === NEW_COURSE
+  const section = course?.sections.find((s) => s.name === String(details.section_number).trim())
+  const setDetail = (key) => (event) => setDetails((d) => ({ ...d, [key]: event.target.value }))
   const selectProps = (key) => ({
     value: details[key], onChange: setDetail(key), disabled: busy,
     'aria-invalid': fieldErrors[key] ? 'true' : undefined,
@@ -103,46 +115,59 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
   const fieldError = (key) => fieldErrors[key] && <span className="field-error" id={`upload-${key}-error`}>{fieldErrors[key]}</span>
   return (
     <section className="card" aria-labelledby="upload-heading">
-      <h2 id="upload-heading">Upload a PDF</h2>
+      <h2 id="upload-heading">{t('Upload a PDF')}</h2>
       <form onSubmit={submit} noValidate>
         <div className="field">
-          <label htmlFor="upload-file">PDF file (max 20 MB)</label>
+          <label htmlFor="upload-file">{t('PDF file (max 20 MB)')}</label>
           <input key={inputKey} id="upload-file" type="file" accept="application/pdf,.pdf" disabled={busy}
             aria-invalid={fieldErrors.file ? 'true' : undefined}
             aria-describedby={fieldErrors.file ? 'upload-file-error' : undefined}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
           {fieldErrors.file && <span className="field-error" id="upload-file-error">{fieldErrors.file}</span>}
         </div>
-        <FormField id="upload-title" label="Title (optional)" value={title} disabled={busy}
+        <FormField id="upload-title" label={t('Title (optional)')} value={title} disabled={busy}
           onChange={(event) => setTitle(event.target.value)} error={fieldErrors.title} />
 
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="upload-course">Course</label>
+            <label htmlFor="upload-course">{t('Course')}</label>
             <select id="upload-course" {...selectProps('course_id')} disabled={busy || catalog.loading}>
-              <option value="">{catalog.loading ? 'Loading courses…' : 'No course'}</option>
+              <option value="">{catalog.loading ? t('Loading courses…') : t('No course')}</option>
               {catalog.courses.map((c) => <option key={c.id} value={c.id}>{c.code} {c.title}</option>)}
+              <option value={NEW_COURSE}>{t('＋ Add a new course…')}</option>
             </select>
             {fieldError('course_id')}
           </div>
+          {adding && (
+            <>
+              <FormField id="upload-new-course-code" label={t('Course code')} placeholder={t('e.g. CSE 4101')} maxLength={20}
+                value={details.new_course_code} disabled={busy} onChange={setDetail('new_course_code')} error={fieldErrors.new_course_code} />
+              <FormField id="upload-new-course-title" label={t('Course title')} placeholder={t('e.g. Computer Networks')} maxLength={255}
+                value={details.new_course_title} disabled={busy} onChange={setDetail('new_course_title')} error={fieldErrors.new_course_title} />
+            </>
+          )}
           <div className="field">
-            <label htmlFor="upload-section">Section</label>
-            <select id="upload-section" {...selectProps('section_id')} disabled={busy || !course}>
-              <option value="">{course ? 'No section' : 'Choose a course first'}</option>
-              {(course?.sections ?? []).map((s) => <option key={s.id} value={s.id}>Section {s.name}</option>)}
-            </select>
-            {fieldError('section_id')}
-            {section && (
-              <span className="small muted" aria-live="polite">Teacher: {section.teacher?.name ?? 'not assigned'}</span>
+            <label htmlFor="upload-section">{t('Section number')}</label>
+            <input id="upload-section" type="number" inputMode="numeric" min={1} max={99} step={1} placeholder={t('e.g. 1')}
+              value={details.section_number} onChange={setDetail('section_number')} disabled={busy || (!course && !adding)}
+              aria-invalid={fieldErrors.section_number ? 'true' : undefined}
+              aria-describedby={fieldErrors.section_number ? 'upload-section_number-error' : 'upload-section-hint'} />
+            {fieldError('section_number')}
+            {!fieldErrors.section_number && (
+              <span id="upload-section-hint" className="small muted" aria-live="polite">
+                {!course && !adding ? t('Choose a course first')
+                  : details.section_number ? `${t('Saved as')} ${t('Section')} ${details.section_number}${section?.teacher ? ` · ${section.teacher.name}` : ''}`
+                    : t('Optional. Your section in this intake: 1, 2, 3…')}
+              </span>
             )}
           </div>
-          <FormField id="upload-topic" label="Lecture / topic" value={details.topic} disabled={busy} maxLength={255}
+          <FormField id="upload-topic" label={t('Lecture / topic')} value={details.topic} disabled={busy} maxLength={255}
             onChange={setDetail('topic')} error={fieldErrors.topic} />
           <div className="field">
-            <label htmlFor="upload-material_type">Material type</label>
+            <label htmlFor="upload-material_type">{t('Material type')}</label>
             <select id="upload-material_type" {...selectProps('material_type')}>
-              <option value="">Not specified</option>
-              {MATERIAL_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+              <option value="">{t('Not specified')}</option>
+              {MATERIAL_TYPES.map((mt) => <option key={mt.value} value={mt.value}>{t(mt.label)}</option>)}
             </select>
             {fieldError('material_type')}
           </div>
@@ -150,24 +175,24 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
         {catalog.error && <p className="error small" role="alert">Courses could not be loaded: {catalog.error.message}. You can still upload without a course.</p>}
 
         <fieldset className="field visibility" disabled={busy}>
-          <legend>Who can see it?</legend>
+          <legend>{t('Who can see it?')}</legend>
           <label className="checkbox">
             <input type="radio" name="visibility" value="shared" checked={details.visibility === 'shared'} onChange={setDetail('visibility')} />
-            Shared: every UniNest student can find, download and ask questions about it
+            {t('Shared: every UniNest student can find, download and ask questions about it')}
           </label>
           <label className="checkbox">
             <input type="radio" name="visibility" value="private" checked={details.visibility === 'private'} onChange={setDetail('visibility')} />
-            Private: only you
+            {t('Private: only you')}
           </label>
           {fieldError('visibility')}
         </fieldset>
 
         {phase === 'uploading' && (
           <p className="progress" role="status">
-            <progress max="1" value={progress} /> Uploading… {Math.round(progress * 100)}%
+            <progress max="1" value={progress} /> {t('Uploading…')} {Math.round(progress * 100)}%
           </p>
         )}
-        {phase === 'processing' && <p className="progress" role="status">Processing…</p>}
+        {phase === 'processing' && <p className="progress" role="status">{t('Processing…')}</p>}
 
         <ErrorMessage message={error} />
         {copiesWarning && <p className="notice" role="status">{copiesWarning}</p>}
@@ -181,9 +206,9 @@ export default function UploadForm({ onUploaded, catalog = NO_CATALOG }) {
         )}
 
         <div className="actions">
-          <button type="submit" disabled={busy}>{busy ? 'Uploading…' : 'Upload'}</button>
+          <button type="submit" disabled={busy}>{busy ? t('Uploading…') : t('Upload')}</button>
           {busy && (
-            <button type="button" className="secondary" onClick={() => controllerRef.current?.abort()}>Cancel</button>
+            <button type="button" className="secondary" onClick={() => controllerRef.current?.abort()}>{t('Cancel')}</button>
           )}
         </div>
       </form>

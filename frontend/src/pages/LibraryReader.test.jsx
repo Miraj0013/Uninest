@@ -42,13 +42,13 @@ describe('library', () => {
       'GET /api/documents': () => documentsPage([makeDocument({ id: 4, title: 'Heaps', material_type: 'slides', is_owner: false, uploader: { name: 'Bob' } })]),
     })
     renderApp('/library')
-    const card = (await screen.findByText('Heaps')).closest('li')
+    const card = (await screen.findByText('Heaps')).closest('tr')
     expect(within(card).getByRole('link', { name: 'Read Heaps' }).getAttribute('href')).toBe('/materials/4')
-    expect(within(card).getByText(/by Bob/)).toBeTruthy()
+    expect(within(card).getByText('Bob')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /CSE 2101/ }))
-    await screen.findByRole('heading', { name: 'CSE 2101 Data Structures' })
-    fireEvent.click(screen.getByRole('button', { name: /Section B/ }))
+    await screen.findByRole('heading', { name: 'Data Structures' })
+    fireEvent.click(screen.getByRole('button', { name: 'Section 2' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Slides' }))
     await screen.findByRole('tab', { name: 'Slides', selected: true })
 
@@ -85,8 +85,9 @@ describe('reader', () => {
     // Select text inside page 2.
     vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => '  A heap is a\ncomplete binary tree ', anchorNode: page2, removeAllRanges() {} })
     fireEvent.mouseUp(screen.getByLabelText('Document pages'))
-    expect(await screen.findByText('Selected on page 2')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }))
+    expect(await screen.findByText('Page 2:')).toBeTruthy()
+    expect(screen.getByRole('toolbar', { name: 'Selected text' })).toBeTruthy() // the popover next to the selection
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Selected text' })).getByRole('button', { name: 'Explain' }))
 
     expect(await screen.findByRole('heading', { name: /Explain this passage/ })).toBeTruthy()
     const post = calls.find((c) => c.method === 'POST' && c.path === '/api/questions')
@@ -109,6 +110,31 @@ describe('reader', () => {
     await screen.findByRole('heading', { name: /Make short study notes/ })
     expect(body(calls.find((c) => c.method === 'POST')).question)
       .toBe('Make short study notes on the main points of page 1, which begins: "Text of page 1. Second line…"')
+  })
+
+  it('finds text on every page and jumps there; the page box moves too', async () => {
+    serve({
+      'GET /api/documents/4': () => json(200, { data: doc }),
+      'GET /api/documents/4/file': pdfFile,
+      'GET /api/questions': () => page([]),
+    })
+    const scrolled = []
+    Element.prototype.scrollIntoView = function () { scrolled.push(this.dataset?.page) } // jsdom has no scrolling
+    renderApp('/materials/4')
+    await screen.findByText('Page 1 of 2')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    fireEvent.change(screen.getByLabelText('Find in this document'), { target: { value: 'page 2' } })
+    fireEvent.submit(screen.getByLabelText('Find in this document').closest('form'))
+    expect(await screen.findByText('1 match')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Page 2/ }))
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy()
+    expect(scrolled).toContain('2')
+
+    fireEvent.change(screen.getByLabelText('Page number'), { target: { value: '1' } })
+    fireEvent.submit(screen.getByLabelText('Page number').closest('form'))
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy()
+    delete Element.prototype.scrollIntoView
   })
 
   it('explains a material that is gone or private', async () => {

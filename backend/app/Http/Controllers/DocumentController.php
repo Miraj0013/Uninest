@@ -9,7 +9,10 @@ use App\Exceptions\DuplicateDocumentException;
 use App\Http\Resources\DocumentResource;
 use App\Jobs\IndexDocument;
 use App\Models\Document;
+use App\Models\Course;
 use App\Models\Section;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use App\Rules\PdfSignature;
 use App\Services\DocumentStorage;
 use Illuminate\Http\JsonResponse;
@@ -90,14 +93,20 @@ class DocumentController extends Controller
                 new PdfSignature,
             ],
             'title' => ['nullable', 'string', 'max:255'],
-            'course_id' => ['nullable', 'integer', Rule::exists('courses', 'id')],
+            'course_id' => ['nullable', 'integer', Rule::exists('courses', 'id'), 'prohibits:new_course_code'],
+            // A course that isn't in the catalog yet: typed by the student (code + title).
+            'new_course_code' => ['nullable', 'string', 'max:20', 'regex:'.Course::CODE_PATTERN, 'required_with:new_course_title'],
+            'new_course_title' => ['nullable', 'string', 'max:255', 'required_with:new_course_code'],
             // A section must belong to the chosen course (so it needs a course).
-            'section_id' => ['nullable', 'integer', Rule::exists('sections', 'id')->where('course_id', $request->integer('course_id'))],
+            'section_id' => ['nullable', 'integer', Rule::exists('sections', 'id')->where('course_id', $request->integer('course_id')), 'prohibits:section_number'],
+            // Or just its number ("Section 3"), created for the course if it doesn't exist yet.
+            'section_number' => ['nullable', 'integer', 'min:1', 'max:99'],
             'teacher_id' => ['nullable', 'integer', Rule::exists('teachers', 'id')],
             'topic' => ['nullable', 'string', 'max:255'],
             'material_type' => ['nullable', Rule::enum(MaterialType::class)],
             'visibility' => ['nullable', Rule::enum(DocumentVisibility::class)],
         ]);
+        $data = $this->resolveTypedCatalog($data);
         $metadata = $this->catalogMetadata($data);
 
         try {
@@ -118,6 +127,44 @@ class DocumentController extends Controller
         return (new DocumentResource($document->refresh()->load(DocumentResource::RELATIONS)))
             ->additional(['meta' => ['duplicates_in_course' => $this->sharedDuplicatesInCourse($document)]])
             ->response()->setStatusCode(201);
+    }
+
+    /**
+     * Turn a typed course (code + title) and a section number into catalog rows, creating them
+     * when they don't exist yet. A typed code that matches an existing course (ignoring case and
+     * spacing, e.g. "cse2101" = "CSE 2101") reuses that course instead of making a duplicate.
+     * A section number needs a course. New sections have no teacher until an admin assigns one.
+     */
+    private function resolveTypedCatalog(array $data): array
+    {
+        if (! empty($data['new_course_code'])) {
+            $code = Course::normalizeCode($data['new_course_code']);
+            $data['course_id'] = $this->firstOrCreateRace(
+                fn () => Course::query()->where('code', $code)->first(),
+                fn () => Course::query()->create(['code' => $code, 'title' => trim($data['new_course_title'])]),
+            )->id;
+        }
+        if (isset($data['section_number'])) {
+            if (empty($data['course_id'])) {
+                throw ValidationException::withMessages(['section_number' => 'Choose or add a course first.']);
+            }
+            $data['section_id'] = $this->firstOrCreateRace(
+                fn () => Section::query()->where('course_id', $data['course_id'])->where('name', (string) $data['section_number'])->first(),
+                fn () => Section::query()->create(['course_id' => $data['course_id'], 'name' => (string) $data['section_number']]),
+            )->id;
+        }
+
+        return $data;
+    }
+
+    /** Find, else create; if a parallel upload created it in between (unique key), find it again. */
+    private function firstOrCreateRace(callable $find, callable $create): Model
+    {
+        try {
+            return $find() ?? $create();
+        } catch (UniqueConstraintViolationException) {
+            return $find();
+        }
     }
 
     /**

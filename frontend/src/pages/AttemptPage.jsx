@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { getAttempt, saveAnswers, submitAttempt } from '../api/exams.js'
+import { FORMAT_KEYS, getAttempt, saveAnswers, submitAttempt } from '../api/exams.js'
 import ErrorMessage from '../components/ErrorMessage.jsx'
+import { useI18n } from '../i18n/I18nContext.jsx'
 import { formatDuration } from '../utils/format.js'
+import Icon from '../components/Icon.jsx'
 
 /** Save answers this long after the last change. */
 export const AUTOSAVE_MS = 1500
 const letter = (i) => String.fromCharCode(65 + i)
 
-/** /attempts/:id — take the exam (timer, autosave, submit) or, once finished, review it. */
+/** /attempts/:id — take the exam (split view, timer, autosave, submit) or, once finished, review it. */
 export default function AttemptPage() {
+  const { t } = useI18n()
   const { id } = useParams()
   const [attempt, setAttempt] = useState(null)
   const [error, setError] = useState(null)
@@ -20,8 +23,8 @@ export default function AttemptPage() {
     return () => controller.abort()
   }, [id])
 
-  if (error) return <main className="narrow-main"><p className="error" role="alert">{error.status === 404 ? 'This attempt does not exist.' : error.message}</p><Link to="/exams">Exam Studio</Link></main>
-  if (!attempt) return <main className="narrow-main"><p className="muted" role="status">Loading…</p></main>
+  if (error) return <main className="page"><div className="container narrow"><p className="error" role="alert">{error.status === 404 ? t('attempt.gone') : error.message}</p><Link to="/exams">{t('nav.exams')}</Link></div></main>
+  if (!attempt) return <main className="page"><p className="muted" role="status">{t('common.loading')}</p></main>
   return attempt.status === 'in_progress'
     ? <TakeExam attempt={attempt} onFinished={setAttempt} />
     : <Review attempt={attempt} />
@@ -33,7 +36,9 @@ function answersFrom(attempt) {
 const toPayload = (answers) => Object.entries(answers).map(([questionId, a]) => ({ question_id: Number(questionId), ...a }))
 
 function TakeExam({ attempt, onFinished }) {
+  const { t, num } = useI18n()
   const [answers, setAnswers] = useState(() => answersFrom(attempt))
+  const [current, setCurrent] = useState(0)
   const [saveState, setSaveState] = useState('saved') // saved | dirty | saving | error
   const [confirming, setConfirming] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -90,129 +95,155 @@ function TakeExam({ attempt, onFinished }) {
   }, [saveState, answers, attempt.id, onFinished])
 
   const update = (questionId, changes) => {
-    setAnswers((current) => ({ ...current, [questionId]: { ...current[questionId], ...changes } }))
+    setAnswers((all) => ({ ...all, [questionId]: { ...all[questionId], ...changes } }))
     setSaveState('dirty')
   }
   const isAnswered = (q) => (q.type === 'mcq' ? answers[q.id]?.selected_option != null : (answers[q.id]?.text_answer ?? '').trim() !== '')
   const answeredCount = attempt.questions.filter(isAnswered).length
+  const total = attempt.questions.length
   const urgent = left <= 60
+  const q = attempt.questions[current]
 
   return (
-    <main className="exam-take">
-      <div className={`timer${urgent ? ' urgent' : ''}`} role="timer" aria-live={urgent ? 'polite' : 'off'} aria-label={`Time left ${formatDuration(left)}`}>
-        <span aria-hidden="true">⏱</span> {formatDuration(left)}
+    <main className="solve">
+      <div className="solve-bar">
+        <div style={{ minWidth: 0 }}>
+          <span className="title">{attempt.exam.title}</span>
+          <span className="small muted"> · {t(FORMAT_KEYS[attempt.exam.format])} · {t('attempt.answered', { done: answeredCount, total })}</span>
+        </div>
+        <div className={`timer${urgent ? ' urgent' : ''}`} role="timer" aria-live={urgent ? 'polite' : 'off'} aria-label={t('attempt.time_left', { time: formatDuration(left) })}>
+          <Icon name="clock" size={16} /> {num(formatDuration(left))}
+        </div>
+        <div className="actions" style={{ justifyContent: 'flex-end' }}>
+          <span className="save-state" role="status">{t(`attempt.save_${saveState}`)}</span>
+          <button type="button" onClick={() => setConfirming(true)} disabled={submitting}>{t('attempt.submit')}</button>
+        </div>
       </div>
-      <div className="take-layout">
-        <nav className="card question-nav" aria-label="Questions">
-          <h2 className="small">{attempt.exam.title}</h2>
-          <ol className="qnav">
-            {attempt.questions.map((q, i) => (
-              <li key={q.id}><a href={`#question-${q.id}`} className={isAnswered(q) ? 'answered' : ''} aria-label={`Question ${i + 1}${isAnswered(q) ? ', answered' : ''}`}>{i + 1}</a></li>
-            ))}
-          </ol>
-          <p className="small muted">{answeredCount}/{attempt.questions.length} answered</p>
-          <p className="small save-state" role="status">
-            {{ saved: '✓ Saved', dirty: 'Unsaved changes…', saving: 'Saving…', error: '⚠ Not saved, retrying on the next change' }[saveState]}
-          </p>
+
+      <div className="solve-main">
+        <nav className="q-rail" aria-label={t('attempt.questions')}>
+          {attempt.questions.map((item, i) => (
+            <button key={item.id} type="button" aria-current={i === current} className={isAnswered(item) ? 'answered' : undefined}
+              onClick={() => setCurrent(i)} aria-label={t(isAnswered(item) ? 'attempt.q_answered' : 'attempt.q_label', { n: i + 1 })}>{num(i + 1)}</button>
+          ))}
         </nav>
 
-        <div className="questions">
-          {attempt.questions.map((q, i) => (
-            <section key={q.id} id={`question-${q.id}`} className="card question" aria-labelledby={`qh-${q.id}`}>
-              <h3 id={`qh-${q.id}`} className="question-title">
-                <span>Question {i + 1} <span className={`format-tag ${q.type}`}>{q.type.toUpperCase()}</span></span>
-                <span className="muted small">{q.marks} {q.marks === 1 ? 'mark' : 'marks'}</span>
-              </h3>
-              <p className="prompt">{q.prompt}</p>
-              {q.type === 'mcq' ? (
-                <fieldset className="mcq-options">
-                  <legend className="visually-hidden">Choose one answer</legend>
-                  {q.options.map((option, oi) => (
-                    <label key={oi} className={`mcq-option${answers[q.id]?.selected_option === oi ? ' chosen' : ''}`}>
-                      <input type="radio" name={`answer-${q.id}`} checked={answers[q.id]?.selected_option === oi} onChange={() => update(q.id, { selected_option: oi })} />
-                      <span className="option-letter">{letter(oi)}</span> {option}
-                    </label>
-                  ))}
-                  {answers[q.id]?.selected_option != null && <button type="button" className="link-button small" onClick={() => update(q.id, { selected_option: null })}>Clear answer</button>}
-                </fieldset>
-              ) : (
-                <>
-                  <label htmlFor={`answer-${q.id}`} className="visually-hidden">Your answer to question {i + 1}</label>
-                  <textarea id={`answer-${q.id}`} rows={6} maxLength={10000} value={answers[q.id]?.text_answer ?? ''} onChange={(e) => update(q.id, { text_answer: e.target.value })}
-                    placeholder="Write your answer…" />
-                </>
-              )}
-            </section>
-          ))}
+        <section className="q-pane" aria-labelledby={`qh-${q.id}`}>
+          <div className="q-head">
+            <h2 id={`qh-${q.id}`} style={{ margin: 0 }}>{t('attempt.question_n', { n: current + 1, total })}</h2>
+            <span className="actions"><span className={`pill-tag ${q.type}`}>{q.type.toUpperCase()}</span><span className="small muted">{t('attempt.marks', { count: q.marks })}</span></span>
+          </div>
+          <p className="prompt">{q.prompt}</p>
+        </section>
 
-          <ErrorMessage message={error} />
-          {!confirming ? (
-            <button type="button" className="big" onClick={() => setConfirming(true)} disabled={submitting}>Submit exam</button>
-          ) : (
-            <div className="confirm card" role="alertdialog" aria-label="Submit the exam?">
-              <p>Submit now? {answeredCount < attempt.questions.length && <strong>{attempt.questions.length - answeredCount} questions are unanswered. </strong>}You can't change your answers afterwards.</p>
-              <div className="actions">
-                <button type="button" onClick={finish} disabled={submitting}>{submitting ? 'Submitting…' : 'Yes, submit'}</button>
-                <button type="button" className="secondary" onClick={() => setConfirming(false)} disabled={submitting}>Keep working</button>
+        <section className="a-pane" aria-label={t('attempt.your_answer')}>
+          <div className="a-body">
+            {q.type === 'mcq' ? (
+              <fieldset className="mcq-options">
+                <legend className="visually-hidden">{t('attempt.choose_one')}</legend>
+                {q.options.map((option, oi) => (
+                  <label key={oi} className={`mcq-option${answers[q.id]?.selected_option === oi ? ' chosen' : ''}`}>
+                    <input type="radio" name={`answer-${q.id}`} checked={answers[q.id]?.selected_option === oi} onChange={() => update(q.id, { selected_option: oi })} />
+                    <span className="option-letter">{letter(oi)}</span> {option}
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <>
+                <label htmlFor={`answer-${q.id}`} className="label">{t('attempt.answer_label', { n: current + 1 })}</label>
+                <textarea id={`answer-${q.id}`} rows={12} maxLength={10000} value={answers[q.id]?.text_answer ?? ''} onChange={(e) => update(q.id, { text_answer: e.target.value })}
+                  placeholder={t('attempt.write')} style={{ marginTop: '0.4rem' }} />
+              </>
+            )}
+            {confirming && (
+              <div className="confirm" role="alertdialog" aria-label={t('attempt.submit_title')} style={{ marginTop: '1rem', background: 'var(--surface)' }}>
+                <p>{answeredCount < total && <strong>{t('attempt.unanswered', { count: total - answeredCount })} </strong>}{t('attempt.submit_text')}</p>
+                <div className="actions">
+                  <button type="button" onClick={finish} disabled={submitting}>{submitting ? t('attempt.submitting') : t('attempt.yes_submit')}</button>
+                  <button type="button" className="secondary" onClick={() => setConfirming(false)} disabled={submitting}>{t('attempt.keep_working')}</button>
+                </div>
               </div>
+            )}
+            <ErrorMessage message={error} />
+          </div>
+          <div className="a-foot">
+            {q.type === 'mcq' && answers[q.id]?.selected_option != null
+              ? <button type="button" className="ghost sm" onClick={() => update(q.id, { selected_option: null })}>{t('attempt.clear')}</button>
+              : <span />}
+            <div className="actions">
+              <button type="button" className="secondary sm" onClick={() => setCurrent(current - 1)} disabled={current === 0}>← {t('attempt.previous')}</button>
+              <button type="button" className="secondary sm" onClick={() => setCurrent(current + 1)} disabled={current === total - 1}>{t('attempt.next')} →</button>
             </div>
-          )}
-        </div>
+          </div>
+        </section>
       </div>
     </main>
   )
 }
 
 function Review({ attempt }) {
+  const { t, num } = useI18n()
   const pending = attempt.status === 'submitted'
   const seconds = (Date.parse(attempt.submitted_at) - Date.parse(attempt.started_at)) / 1000
   const percent = attempt.max_score ? Math.round((attempt.score / attempt.max_score) * 100) : 0
+  const correct = attempt.questions.filter((q) => q.type === 'mcq' && q.selected_option === q.correct_option).length
+  const mcqs = attempt.questions.filter((q) => q.type === 'mcq').length
   return (
-    <main className="narrow-main">
-      <p className="small"><Link to={`/exams/${attempt.exam.id}`}>← {attempt.exam.title}</Link></p>
-      <section className="card review-head">
-        <div>
-          <h1>Your result</h1>
-          <p className="muted small">Finished in {formatDuration(seconds)}{pending ? ' · written answers are waiting for AI marking' : ''}</p>
-        </div>
-        <div className="score-ring" style={{ '--pct': percent }} aria-label={`Score ${attempt.score} of ${attempt.max_score}`}>
-          <span>{attempt.score}<small>/{attempt.max_score}</small></span>
-        </div>
-      </section>
-      {attempt.questions.map((q, i) => {
-        const marked = q.awarded_marks !== null && q.awarded_marks !== undefined
-        const correct = q.type === 'mcq' && q.selected_option === q.correct_option
-        return (
-          <section key={q.id} className={`card question review ${q.type === 'mcq' ? (correct ? 'right' : 'wrong') : ''}`} aria-labelledby={`rh-${q.id}`}>
-            <h2 id={`rh-${q.id}`} className="question-title">
-              <span>Question {i + 1} <span className={`format-tag ${q.type}`}>{q.type.toUpperCase()}</span></span>
-              <span className="small">{marked ? `${q.awarded_marks}/${q.marks}` : <span className="badge busy">Awaiting marking</span>}</span>
-            </h2>
-            <p className="prompt">{q.prompt}</p>
-            {q.type === 'mcq' ? (
-              <ul className="mcq-options review-options">
-                {q.options.map((option, oi) => (
-                  <li key={oi} className={`mcq-option${oi === q.correct_option ? ' correct' : ''}${oi === q.selected_option && oi !== q.correct_option ? ' incorrect' : ''}`}>
-                    <span className="option-letter">{letter(oi)}</span> {option}
-                    {oi === q.correct_option && <span className="small"> ✓ correct answer</span>}
-                    {oi === q.selected_option && <span className="small"> · your answer</span>}
-                  </li>
-                ))}
-                {q.selected_option == null && <li className="muted small">You didn't answer this question.</li>}
-              </ul>
-            ) : (
-              <>
-                <h3 className="small">Your answer</h3>
-                <p className="answer-text">{q.text_answer?.trim() ? q.text_answer : <span className="muted">No answer.</span>}</p>
-                {q.model_answer && <><h3 className="small">Model answer</h3><p className="answer-text model">{q.model_answer}</p></>}
-                {q.feedback && <><h3 className="small">Feedback</h3><p className="answer-text">{q.feedback}</p></>}
-              </>
-            )}
-            {q.explanation && <p className="explanation small"><strong>Explanation:</strong> {q.explanation}</p>}
-          </section>
-        )
-      })}
-      <p><Link to={`/exams/${attempt.exam.id}`}>See the leaderboard →</Link></p>
+    <main className="page">
+      <div className="container narrow">
+        <p className="crumbs"><Link to="/exams">{t('nav.exams')}</Link> / <Link to={`/exams/${attempt.exam.id}`}>{attempt.exam.title}</Link></p>
+        <section className="card review-hero">
+          <div className="ring" style={{ '--pct': percent }} aria-label={t('attempt.score_label', { score: attempt.score, max: attempt.max_score })}>
+            <span>{num(attempt.score)}<small>/ {num(attempt.max_score)}</small></span>
+          </div>
+          <div>
+            <h1>{t('attempt.result')}</h1>
+            <p className="muted small">{pending ? t('attempt.pending_note') : t('attempt.graded_note')}</p>
+          </div>
+          <div className="review-stats">
+            <div><strong>{num(percent)}%</strong><span>{t('attempt.percent')}</span></div>
+            {mcqs > 0 && <div><strong>{num(correct)}/{num(mcqs)}</strong><span>{t('attempt.mcq_correct')}</span></div>}
+            <div><strong>{num(formatDuration(seconds))}</strong><span>{t('attempt.time_taken')}</span></div>
+          </div>
+        </section>
+
+        {attempt.questions.map((q, i) => {
+          const marked = q.awarded_marks !== null && q.awarded_marks !== undefined
+          const state = q.type === 'mcq' ? (q.selected_option === q.correct_option ? 'right' : 'wrong') : (marked ? 'right' : 'pending')
+          return (
+            <details key={q.id} className={`review-item ${state}`} open={i < 3}>
+              <summary>
+                <span>{t('attempt.question_short', { n: i + 1 })} <span className={`pill-tag ${q.type}`}>{q.type.toUpperCase()}</span></span>
+                <span className="small">{marked ? `${num(q.awarded_marks)}/${num(q.marks)}` : <span className="badge warn">{t('attempt.awaiting')}</span>}</span>
+              </summary>
+              <div className="body">
+                <p className="prompt" style={{ fontSize: '1rem' }}>{q.prompt}</p>
+                {q.type === 'mcq' ? (
+                  <ul className="mcq-options review-options">
+                    {q.options.map((option, oi) => (
+                      <li key={oi} className={`mcq-option${oi === q.correct_option ? ' correct' : ''}${oi === q.selected_option && oi !== q.correct_option ? ' incorrect' : ''}`}>
+                        <span className="option-letter">{letter(oi)}</span> {option}
+                        {oi === q.correct_option && <span className="small"> ✓ {t('attempt.correct_answer')}</span>}
+                        {oi === q.selected_option && <span className="small"> · {t('attempt.your_choice')}</span>}
+                      </li>
+                    ))}
+                    {q.selected_option == null && <li className="muted small">{t('attempt.not_answered')}</li>}
+                  </ul>
+                ) : (
+                  <>
+                    <h3>{t('attempt.your_answer')}</h3>
+                    <p className="answer-box">{q.text_answer?.trim() ? q.text_answer : <span className="muted">{t('attempt.no_answer')}</span>}</p>
+                    {q.model_answer && <><h3 style={{ marginTop: '0.75rem' }}>{t('attempt.model_answer')}</h3><p className="answer-box">{q.model_answer}</p></>}
+                    {q.feedback && <><h3>{t('attempt.feedback')}</h3><p className="answer-box">{q.feedback}</p></>}
+                  </>
+                )}
+                {q.explanation && <p className="explanation small"><strong>{t('attempt.explanation')}:</strong> {q.explanation}</p>}
+              </div>
+            </details>
+          )
+        })}
+        <p><Link to={`/exams/${attempt.exam.id}`}>{t('attempt.see_board')} →</Link></p>
+      </div>
     </main>
   )
 }

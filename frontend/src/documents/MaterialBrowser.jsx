@@ -8,6 +8,7 @@ import DocumentRow from './DocumentRow.jsx'
 import { hasFilters, readQuery, writeQuery } from './filters.js'
 import MaterialFilters from './MaterialFilters.jsx'
 import { isPending } from './status.js'
+import { useI18n } from '../i18n/I18nContext.jsx'
 
 /** Refresh the page every 3 s while a document on it is being indexed. */
 export const DOCUMENTS_POLL_MS = 3_000
@@ -25,6 +26,7 @@ export function nextDocumentsDelay({ data, error }) {
  * (optional) receives `onUploaded` so a new upload shows up highlighted on page 1.
  */
 export default function MaterialBrowser({ scope, catalog, listHeading, emptyText, renderUpload = null }) {
+  const { t } = useI18n()
   const [searchParams, setSearchParams] = useSearchParams()
   const { page, filters } = readQuery(searchParams)
   const [highlightId, setHighlightId] = useState(null)
@@ -66,7 +68,7 @@ export default function MaterialBrowser({ scope, catalog, listHeading, emptyText
         <h2 id="list-heading">{listHeading}</h2>
         <MaterialFilters filters={filters} onChange={applyFilters} catalog={catalog} />
         <ErrorMessage message={error ? `Could not load materials: ${error.message}` : null} />
-        {loading && data === undefined && <p className="muted" role="status">Loading…</p>}
+        {loading && data === undefined && <p className="muted" role="status">{t('Loading…')}</p>}
         {data && (
           <p className="muted small" role="status" aria-live="polite">
             {total === 0

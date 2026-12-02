@@ -22,22 +22,22 @@ describe('feed', () => {
       'GET /api/posts': () => page([makePost(), makePost({ id: 2, title: 'My own post', is_owner: true, score: 0 })]),
       'POST /api/posts/1/vote': () => json(200, { data: { score: 4, my_vote: 1 } }),
     })
-    renderApp('/')
+    renderApp('/discuss')
 
-    const card = (await screen.findByText('How I study graphs')).closest('article')
+    const card = (await screen.findByText('How I study graphs')).closest('li')
     expect(within(card).getByText('Bob Khan', { exact: false })).toBeTruthy()
     fireEvent.click(within(card).getByRole('button', { name: 'Upvote' }))
     expect(await within(card).findByLabelText('Score 4')).toBeTruthy()
     expect(body(calls.find((c) => c.path === '/api/posts/1/vote'))).toEqual({ value: 1 })
     expect(within(card).getByRole('button', { name: 'Upvote' }).getAttribute('aria-pressed')).toBe('true')
 
-    const own = screen.getByText('My own post').closest('article')
+    const own = screen.getByText('My own post').closest('li')
     expect(within(own).getByRole('button', { name: 'Upvote' }).disabled).toBe(true)
   })
 
   it('sorts, searches and filters through the URL', async () => {
     const { calls } = serve({})
-    renderApp('/')
+    renderApp('/discuss')
     await screen.findByText('No posts yet. Start the conversation!')
 
     fireEvent.click(screen.getByRole('tab', { name: 'Top rated' }))
@@ -57,7 +57,7 @@ describe('feed', () => {
       'POST /api/posts': () => json(201, { data: created }),
       'GET /api/posts/9': () => json(200, { data: { ...created, comments: [] } }),
     })
-    renderApp('/')
+    renderApp('/discuss')
     fireEvent.click(await screen.findByRole('button', { name: '✎ Write a post' }))
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Study group' } })
     fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Saturday 10:00' } })

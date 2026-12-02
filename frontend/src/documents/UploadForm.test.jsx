@@ -165,26 +165,44 @@ describe('UploadForm', () => {
 describe('UploadForm: course, section, topic, type and visibility (10c)', () => {
   const created = makeDocument({ id: 40, course: { id: 1, code: 'CSE 2101', title: 'Data Structures' } })
 
-  it('offers only the chosen course\'s sections, shows the section\'s teacher and sends the details', async () => {
+  it('sends an existing course with a typed section number and shows that section\'s teacher', async () => {
     const { requests } = fakeXhr(() => ({ status: 201, body: { data: created, meta: { duplicates_in_course: [] } } }))
     render(<UploadForm catalog={CATALOG} />)
-    expect(screen.getByLabelText('Section').disabled).toBe(true)
+    expect(screen.getByLabelText('Section number').disabled).toBe(true)
+    expect(screen.getByText('Choose a course first')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Course'), { target: { value: '1' } })
-    const options = within(screen.getByLabelText('Section')).getAllByRole('option').map((o) => o.textContent)
-    expect(options).toEqual(['No section', 'Section A', 'Section B'])
-    fireEvent.change(screen.getByLabelText('Section'), { target: { value: '12' } })
-    expect(screen.getByText('Teacher: Md. Tanvir Hasan')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Section number'), { target: { value: '2' } })
+    expect(screen.getByText('Saved as Section 2 · Md. Tanvir Hasan')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Lecture / topic'), { target: { value: 'Heaps' } })
     fireEvent.change(screen.getByLabelText('Material type'), { target: { value: 'handout' } })
     fillAndSubmit()
     await vi.waitFor(() => expect(requests).toHaveLength(1))
 
     const body = requests[0].body
-    expect([...body.keys()].sort()).toEqual(['course_id', 'file', 'material_type', 'section_id', 'topic', 'visibility'])
-    expect([body.get('course_id'), body.get('section_id'), body.get('topic'), body.get('material_type'), body.get('visibility')])
-      .toEqual(['1', '12', 'Heaps', 'handout', 'shared'])
+    expect([...body.keys()].sort()).toEqual(['course_id', 'file', 'material_type', 'section_number', 'topic', 'visibility'])
+    expect([body.get('course_id'), body.get('section_number'), body.get('topic'), body.get('material_type'), body.get('visibility')])
+      .toEqual(['1', '2', 'Heaps', 'handout', 'shared'])
     expect(body.has('teacher_id')).toBe(false)  // Laravel takes it from the section
+  })
+
+  it('adds a course that is not listed: code + title, then selects it and reloads the catalog', async () => {
+    const added = makeDocument({ id: 41, course: { id: 9, code: 'CSE 4101', title: 'Computer Networks' } })
+    const { requests } = fakeXhr(() => ({ status: 201, body: { data: added, meta: { duplicates_in_course: [] } } }))
+    const onCatalogChanged = vi.fn()
+    render(<UploadForm catalog={CATALOG} onCatalogChanged={onCatalogChanged} />)
+
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: 'new' } })
+    fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'cse4101' } })
+    fireEvent.change(screen.getByLabelText('Course title'), { target: { value: 'Computer Networks' } })
+    fireEvent.change(screen.getByLabelText('Section number'), { target: { value: '3' } })
+    fillAndSubmit()
+    await vi.waitFor(() => expect(onCatalogChanged).toHaveBeenCalled())
+
+    const body = requests[0].body
+    expect([body.get('new_course_code'), body.get('new_course_title'), body.get('section_number')]).toEqual(['cse4101', 'Computer Networks', '3'])
+    expect(body.has('course_id')).toBe(false)
+    expect(screen.queryByLabelText('Course code')).toBeNull() // the new course is now chosen from the list
   })
 
   it('is shared by default and can be made private', async () => {
@@ -199,15 +217,21 @@ describe('UploadForm: course, section, topic, type and visibility (10c)', () => 
     expect(requests[0].body.get('visibility')).toBe('private')
   })
 
-  it('choosing another course clears the section', () => {
+  it('shows Laravel\'s errors for a typed course and section', async () => {
+    fakeXhr(() => ({ status: 422, body: { message: 'Invalid.', errors: {
+      new_course_code: ['The new course code field format is invalid.'],
+      section_number: ['The section number field must be at least 1.'],
+    } } }))
     render(<UploadForm catalog={CATALOG} />)
-    fireEvent.change(screen.getByLabelText('Course'), { target: { value: '1' } })
-    fireEvent.change(screen.getByLabelText('Section'), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: 'new' } })
+    fireEvent.change(screen.getByLabelText('Course code'), { target: { value: 'Networks!!' } })
+    fireEvent.change(screen.getByLabelText('Course title'), { target: { value: 'X' } })
 
-    fireEvent.change(screen.getByLabelText('Course'), { target: { value: '2' } })
+    fillAndSubmit()
 
-    expect(screen.getByLabelText('Section').value).toBe('')
-    expect(screen.queryByText(/Teacher:/)).toBeNull()
+    expect(await screen.findByText('The new course code field format is invalid.')).toBeTruthy()
+    expect(screen.getByText('The section number field must be at least 1.')).toBeTruthy()
+    expect(screen.getByLabelText('Course code').getAttribute('aria-invalid')).toBe('true')
   })
 
   it('warns about other students\' copies in the course without blocking the upload', async () => {
@@ -233,8 +257,8 @@ describe('UploadForm: course, section, topic, type and visibility (10c)', () => 
     fillAndSubmit()
 
     expect(await screen.findByText('The selected course id is invalid.')).toBeTruthy()
-    expect(screen.getByText('This teacher does not teach the selected section.')).toBeTruthy()  // under Section
-    expect(screen.getByLabelText('Section').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText('This teacher does not teach the selected section.')).toBeTruthy()  // under the section number
+    expect(screen.getByLabelText('Section number').getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByLabelText('Lecture / topic').getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByLabelText('Material type').getAttribute('aria-invalid')).toBe('true')
   })

@@ -56,3 +56,5 @@ export async function listMyAttempts({ signal } = {}) {
 }
 
 export const FORMAT_LABELS = { mcq: 'MCQ only', cq: 'CQ only', mixed: 'MCQ + CQ' }
+/** Translation keys for the formats (i18n). */
+export const FORMAT_KEYS = { mcq: 'format.mcq', cq: 'format.cq', mixed: 'format.mixed' }

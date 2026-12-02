@@ -65,6 +65,7 @@ class FeedTest extends TestCase
         $this->assertSame(2, $post->user->notifications()->count());  // two comments on their post
         $reply = $bob->notifications()->first();
         $this->assertSame('comment_reply', $reply->data['kind']);
+        $this->assertSame(['actor' => $cara->name, 'subject' => 'Exam tips'], $reply->data['params']);
         $this->assertStringStartsWith("/posts/{$post->id}#comment-", $reply->data['url']);
 
         $comments = $this->actingAs($bob)->getJson("/api/posts/{$post->id}")->assertJsonPath('data.comments_count', 2)->json('data.comments');

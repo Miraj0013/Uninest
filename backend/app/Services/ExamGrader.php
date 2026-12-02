@@ -84,7 +84,8 @@ class ExamGrader
             if ($exam->user && $exam->user_id !== $attempt->user_id) {
                 $exam->user->notify(new ActivityNotification('exam_attempt',
                     "{$attempt->user->name} finished your exam \"{$exam->title}\" ({$attempt->score}/{$attempt->max_score})",
-                    "/exams/{$exam->id}"));
+                    "/exams/{$exam->id}",
+                    ['actor' => $attempt->user->name, 'subject' => $exam->title, 'score' => $attempt->score, 'max_score' => $attempt->max_score]));
             }
         }
 
