@@ -55,13 +55,29 @@ class AiServiceClient
      *
      * @return array{document_id: string, filename: string, total_pages: int, pages_without_text: list<int>, chunk_count: int, replaced_previous: bool, warnings: list<string>}
      */
-    public function indexDocument(string $aiDocumentId, string $pdfPath, string $filename): array
+
+    public function indexDocument(string $aiDocumentId, mixed $pdfSource, string $filename): array
     {
         $this->checkDocumentId($aiDocumentId);
 
-        $stream = @fopen($pdfPath, 'rb');
-        if ($stream === false) {
-            throw new AiServiceException('file_missing', 'The stored PDF could not be read.', false);
+        // Accept either a local file path or an already-open storage stream.
+        $ownsStream = false;
+
+        if (is_resource($pdfSource)) {
+            $stream = $pdfSource;
+        } elseif (is_string($pdfSource)) {
+            $stream = @fopen($pdfSource, 'rb');
+            $ownsStream = true;
+        } else {
+            $stream = false;
+        }
+
+        if ($stream === false || ! is_resource($stream)) {
+            throw new AiServiceException(
+                'file_missing',
+                'The stored PDF could not be read.',
+                false
+            );
         }
 
         try {
@@ -69,7 +85,8 @@ class AiServiceClient
                 ->attach('file', $stream, self::pdfFilename($filename), ['Content-Type' => 'application/pdf'])
                 ->post('/rag/documents/'.$aiDocumentId));
         } finally {
-            if (is_resource($stream)) {
+            // Only close streams that this method opened itself.
+            if ($ownsStream && is_resource($stream)) {
                 fclose($stream);
             }
         }
@@ -78,6 +95,7 @@ class AiServiceClient
 
         return $this->validatedIndexResult($response, $aiDocumentId);
     }
+
 
     /**
      * Remove the index for $aiDocumentId. Returns true when it is gone (also when it never existed).

@@ -34,7 +34,7 @@ it('the dashboard greets you and shows numbers, materials, discussions and exams
   expect(await screen.findByText('82%')).toBeTruthy()
   const continuing = screen.getByRole('heading', { name: 'Continue studying' }).closest('section')
   expect(within(continuing).getByRole('link', { name: 'Heaps' }).getAttribute('href')).toBe('/materials/4')
-  expect(within(continuing).queryByText('Still indexing')).toBeNull()
+  expect(within(continuing).getByRole('link', { name: 'Still indexing' }).getAttribute('href')).toBe('/materials/5')
   expect(screen.getByRole('link', { name: 'How I study graphs' })).toBeTruthy()
   const exams = screen.getByRole('heading', { name: 'Exams to try' }).closest('section')
   expect(within(exams).getByText('Sorting quiz')).toBeTruthy()

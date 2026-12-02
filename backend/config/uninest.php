@@ -2,7 +2,11 @@
 
 return [
 
-    // The React app (password reset links in emails point here).
+        /*
+    | Disable AI features during deployment while keeping the AI code intact.
+    */
+    'ai_enabled' => (bool) env('UNINEST_AI_ENABLED', true),
+// The React app (password reset links in emails point here).
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:5173'),
 
     /*

@@ -338,4 +338,23 @@ class DocumentIndexingFlowTest extends TestCase
         Http::assertSent(fn (Request $request) => $request->method() === 'DELETE'
             && $request->url() === "http://127.0.0.1:8011/rag/documents/{$aiId}");
     }
+    public function test_upload_when_ai_is_disabled_stays_uploaded_without_queueing(): void
+    {
+        config(['uninest.ai_enabled' => false]);
+        Queue::fake();
+        Http::fake();
+
+        $id = $this->upload()
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'uploaded')
+            ->json('data.id');
+
+        $this->assertDatabaseHas('documents', [
+            'id' => $id,
+            'status' => 'uploaded',
+        ]);
+
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
 }

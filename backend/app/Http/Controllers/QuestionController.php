@@ -41,6 +41,11 @@ class QuestionController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if (! config('uninest.ai_enabled')) {
+            return response()->json([
+                'message' => 'The AI assistant is temporarily unavailable.',
+            ], 503);
+        }
         $data = $request->validate([
             'document_ids' => ['required', 'array', 'min:1', 'max:'.config('uninest.max_documents_per_question')],
             'document_ids.*' => ['required', 'integer', 'min:1', 'distinct'],

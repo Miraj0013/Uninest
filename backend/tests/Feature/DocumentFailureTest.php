@@ -90,23 +90,24 @@ class DocumentFailureTest extends TestCase
         $this->assertSame($document->sha256, hash('sha256', $this->disk()->get($document->stored_path)));
     }
 
-    public function test_file_that_cannot_be_moved_keeps_row_and_file(): void
+    public function test_storage_delete_failure_does_not_restore_deleted_database_row(): void
     {
         $document = $this->uploadOne();
+
         $this->app->instance(DocumentStorage::class, new class extends DocumentStorage
         {
             public function disk(): Filesystem
             {
                 $disk = \Mockery::mock(parent::disk())->makePartial();
-                $disk->shouldReceive('move')->andReturn(false);  // e.g. a permission problem
+                $disk->shouldReceive('delete')->andReturn(false);
 
                 return $disk;
             }
         });
 
-        $this->deleteJson("/api/documents/{$document->id}")->assertStatus(500);
+        $this->deleteJson("/api/documents/{$document->id}")->assertNoContent();
 
-        $this->assertDatabaseHas('documents', ['id' => $document->id]);
+        $this->assertDatabaseMissing('documents', ['id' => $document->id]);
         $this->disk()->assertExists($document->stored_path);
     }
 

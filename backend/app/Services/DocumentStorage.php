@@ -33,7 +33,7 @@ class DocumentStorage
 
     public function disk(): Filesystem
     {
-        return Storage::disk(self::DISK);
+        return Storage::disk(config('filesystems.default', self::DISK));
     }
 
     /**
@@ -74,7 +74,9 @@ class DocumentStorage
                 'size_bytes' => $size,
                 'sha256' => $sha256,
                 'ai_document_id' => (string) Str::uuid(),  // the AI service's document_id; never shown by the API
-                'status' => DocumentStatus::Queued,
+                'status' => config('uninest.ai_enabled')
+                    ? DocumentStatus::Queued
+                    : DocumentStatus::Uploaded,
             ]);
         } catch (Throwable $exception) {
             $this->disk()->delete($path);  // don't leave an orphaned file behind
@@ -100,34 +102,36 @@ class DocumentStorage
      */
     public function delete(Document $document): void
     {
-        $disk = $this->disk();
         $path = $document->stored_path;
-        $trashPath = self::TRASH_DIR.'/'.Str::uuid().'-'.basename($path);
-        $fileExisted = $disk->exists($path);
+        $aiDocumentId = $document->ai_document_id;
 
-        if ($fileExisted && ! $disk->move($path, $trashPath)) {
-            throw new DocumentStorageException('The file could not be removed; the document was kept.');
-        }
-        if (! $fileExisted) {
-            Log::warning('Deleting document whose file is already missing', ['document_id' => $document->id]);
-        }
-
-        try {
-            $document->delete();
-        } catch (Throwable $exception) {
-            if ($fileExisted && ! $disk->move($trashPath, $path)) {
-                Log::critical('Document row kept but its file could not be restored from trash', [
-                    'document_id' => $document->id, 'trash_path' => $trashPath,
-                ]);
+        DB::transaction(function () use ($document, $path, $aiDocumentId) {
+            if (! $document->delete()) {
+                throw new DocumentStorageException('The document could not be deleted.');
             }
-            throw $exception;
-        }
 
-        if ($fileExisted && ! $disk->delete($trashPath)) {
-            Log::error('Deleted document left a file in trash', ['document_id' => $document->id, 'trash_path' => $trashPath]);
-        }
+            // Delete the PDF only after the database transaction commits.
+            DB::afterCommit(function () use ($path, $document) {
+                try {
+                    $disk = $this->disk();
 
-        self::queueIndexDeletion([$document->ai_document_id]);
+                    if ($disk->exists($path) && ! $disk->delete($path)) {
+                        Log::error('Deleted document left an orphaned storage object', [
+                            'document_id' => $document->id,
+                            'path' => $path,
+                        ]);
+                    }
+                } catch (Throwable $exception) {
+                    Log::error('Could not delete storage object after document deletion', [
+                        'document_id' => $document->id,
+                        'path' => $path,
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            });
+
+            self::queueIndexDeletion([$aiDocumentId]);
+        });
     }
 
     /**
@@ -138,6 +142,9 @@ class DocumentStorage
      */
     public static function queueIndexDeletion(array $aiDocumentIds): void
     {
+        if (! config('uninest.ai_enabled')) {
+            return;
+        }
         $ids = array_values(array_filter($aiDocumentIds));
         DB::afterCommit(function () use ($ids) {
             foreach ($ids as $id) {
@@ -152,15 +159,27 @@ class DocumentStorage
     }
 
     /**
-     * Remove files after their rows are already gone (used when a user is deleted).
+     * Stores and deletes PDF files together with their database rows.
      *
-     * @param  list<string>  $paths
-     */
+     * Files are stored on the configured private filesystem disk.
+     * The original filename is never used as a storage path.
+    */
     public function deleteFiles(array $paths): void
     {
         foreach ($paths as $path) {
-            if ($this->disk()->exists($path) && ! $this->disk()->delete($path)) {
-                Log::error('Could not delete file of a deleted user', ['path' => $path]);
+            try {
+                $disk = $this->disk();
+
+                if ($disk->exists($path) && ! $disk->delete($path)) {
+                    Log::error('Could not delete file of a deleted user', [
+                        'path' => $path,
+                    ]);
+                }
+            } catch (Throwable $exception) {
+                Log::error('Could not delete file of a deleted user', [
+                    'path' => $path,
+                    'exception' => $exception->getMessage(),
+                ]);
             }
         }
     }

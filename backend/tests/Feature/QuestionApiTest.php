@@ -359,4 +359,20 @@ class QuestionApiTest extends TestCase
 
         $this->assertSame([$second, $first], array_column($this->getJson('/api/questions')->assertOk()->json('data'), 'id'));
     }
+    public function test_questions_are_unavailable_when_ai_is_disabled(): void
+    {
+        config(['uninest.ai_enabled' => false]);
+        Queue::fake();
+        Http::fake();
+
+        $this->ask()
+            ->assertStatus(503)
+            ->assertJson([
+                'message' => 'The AI assistant is temporarily unavailable.',
+            ]);
+
+        $this->assertDatabaseCount('questions', 0);
+        Queue::assertNothingPushed();
+        Http::assertNothingSent();
+    }
 }

@@ -24,7 +24,7 @@ export default function HomePage() {
 
   const hour = new Date().getHours()
   const greeting = t(hour < 12 ? 'home.morning' : hour < 18 ? 'home.afternoon' : 'home.evening', { name: user?.name?.split(' ')[0] ?? '' })
-  const ready = (materials?.data ?? []).filter((d) => d.status === 'ready').slice(0, 5)
+  const ready = (materials?.data ?? []).slice(0, 5)
   const openExams = (exams?.data ?? []).filter((e) => !e.my_attempt).slice(0, 4)
   const stats = [
     { label: t('home.stat_uploads'), value: summary?.uploads.total },

@@ -43,7 +43,7 @@ export default function LibraryPage() {
   }
 
   const course = courses.find((c) => String(c.id) === filters.course_id)
-  const documents = (data?.data ?? []).filter((d) => d.status === 'ready' || d.is_owner)
+  const documents = data?.data ?? []
   return (
     <div className="container library">
       <nav className="side-nav course-tree" aria-label={t('common.courses')}>
@@ -119,7 +119,7 @@ export default function LibraryPage() {
                     <div className="name-cell">
                       <span className={`file-icon ${d.material_type ?? ''}`} aria-hidden="true">PDF</span>
                       <div style={{ minWidth: 0 }}>
-                        {d.status === 'ready' ? <Link to={`/materials/${d.id}`}>{displayName(d)}</Link> : <strong>{displayName(d)}</strong>}
+                        <Link to={`/materials/${d.id}`}>{displayName(d)}</Link>
                         <div className="small muted">
                           {d.material_type && <span className="chip">{t(`type.${d.material_type}`)}</span>} {d.topic}
                         </div>
@@ -130,9 +130,7 @@ export default function LibraryPage() {
                   <td className="col-hide-sm small">{d.page_count ? num(d.page_count) : '—'}</td>
                   <td className="col-hide-sm small">{d.is_owner ? t('common.you') : (d.uploader?.name ?? t('common.former_student'))}<div className="muted">{timeAgo(d.created_at, lang)}</div></td>
                   <td style={{ textAlign: 'right' }}>
-                    {d.status === 'ready'
-                      ? <Link className="button-link secondary sm" to={`/materials/${d.id}`} aria-label={t('library.read_named', { name: displayName(d) })}>{t('common.read')}</Link>
-                      : <span className="badge busy">{t('library.indexing')}</span>}
+                    <Link className="button-link secondary sm" to={`/materials/${d.id}`} aria-label={t('library.read_named', { name: displayName(d) })}>{t('common.read')}</Link>
                   </td>
                 </tr>
               ))}

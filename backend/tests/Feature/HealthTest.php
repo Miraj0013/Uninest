@@ -64,4 +64,16 @@ class HealthTest extends TestCase
         Http::fake(['*' => Http::failedConnection()]);
         $this->getJson('/api/health')->assertOk();
     }
+
+    public function test_health_reports_ai_disabled_when_ai_is_disabled(): void
+    {
+    config(['uninest.ai_enabled' => false]);
+
+    $this->getJson('/api/health')
+        ->assertOk()
+        ->assertJsonPath('status', 'ok')
+        ->assertJsonPath('ai_service', 'disabled');
+
+    Http::assertNothingSent();
+    }
 }

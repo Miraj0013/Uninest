@@ -83,20 +83,36 @@ class IndexDocument implements ShouldQueue, ShouldBeUnique
             return;  // deleted a moment ago
         }
 
+
         try {
-            $result = app(AiServiceClient::class)->indexDocument(
-                $this->aiDocumentId,
-                $storage->disk()->path($document->stored_path),
-                $document->original_name,
-            );
+            $stream = $storage->disk()->readStream($document->stored_path);
+
+            if (! is_resource($stream)) {
+                throw new AiServiceException(
+                    'file_missing',
+                    'The stored PDF could not be read.',
+                    false
+                );
+            }
+
+            try {
+                $result = app(AiServiceClient::class)->indexDocument(
+                    $this->aiDocumentId,
+                    $stream,
+                    $document->original_name,
+                );
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }
         } catch (AiServiceException $exception) {
             if ($this->documentIsGone()) {
-                // Deleted meanwhile. On a timeout or dropped connection the AI service may still
-                // finish this index, so make sure it is removed; never retry for a deleted document.
                 $this->removeIndexOfDeletedDocument('error: '.$exception->errorCode);
 
                 return;
             }
+
             $this->handleAiError($exception, $wasReady);
 
             return;

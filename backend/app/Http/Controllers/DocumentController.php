@@ -223,6 +223,12 @@ class DocumentController extends Controller
     {
         Gate::authorize('reindex', $document);
 
+        if (! config('uninest.ai_enabled')) {
+            return response()->json([
+                'message' => 'AI indexing is temporarily unavailable.',
+            ], 503);
+        }
+
         // Conditional updates: two simultaneous requests can't both start a re-index.
         // A queued/indexing state older than stale_indexing_seconds is stuck and may be restarted.
         $stale = now()->subSeconds(config('uninest.stale_indexing_seconds'));
@@ -292,6 +298,9 @@ class DocumentController extends Controller
      */
     private function queueIndexing(Document $document): bool
     {
+        if (! config('uninest.ai_enabled')) {
+            return true;
+        }
         $queued = true;
         DB::afterCommit(function () use ($document, &$queued) {
             try {

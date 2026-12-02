@@ -28,10 +28,14 @@ class HealthController extends Controller
             $database = 'unavailable';
         }
 
-        try {
-            $aiService = app(AiServiceClient::class)->health() ? 'ok' : 'unavailable';
-        } catch (AiServiceException) {
-            $aiService = 'misconfigured';  // UNINEST_AI_URL is not a local http URL
+        if (! config('uninest.ai_enabled')) {
+            $aiService = 'disabled';
+        } else {
+            try {
+                $aiService = app(AiServiceClient::class)->health() ? 'ok' : 'unavailable';
+            } catch (AiServiceException) {
+                $aiService = 'misconfigured';
+            }
         }
 
         $healthy = $database === 'ok';
