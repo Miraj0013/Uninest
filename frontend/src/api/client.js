@@ -15,7 +15,7 @@
  * browser won't share the cookies between them.
  */
 
-export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
+export const API_URL = (import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? '' : 'http://localhost:8000')).replace(/\/+$/, '')
 
 const CHANGES_SOMETHING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 

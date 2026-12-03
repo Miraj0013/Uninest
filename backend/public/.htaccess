@@ -1,25 +1,24 @@
 <IfModule mod_rewrite.c>
-    <IfModule mod_negotiation.c>
-        Options -MultiViews -Indexes
-    </IfModule>
-
+    Options -MultiViews -Indexes
+    DirectoryIndex index.html index.php
     RewriteEngine On
 
-    # Handle Authorization Header
+    # Preserve authentication and CSRF headers for Laravel.
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Handle X-XSRF-Token Header
     RewriteCond %{HTTP:x-xsrf-token} .
     RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
 
-    # Redirect Trailing Slashes If Not A Folder...
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteCond %{REQUEST_URI} (.+)/$
-    RewriteRule ^ %1 [L,R=301]
-
-    # Send Requests To Front Controller...
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteCond %{REQUEST_FILENAME} !-f
+    # Laravel API, Sanctum and health-check endpoints.
+    RewriteCond %{REQUEST_URI} ^/(api|sanctum)(/|$) [OR]
+    RewriteCond %{REQUEST_URI} ^/up$
     RewriteRule ^ index.php [L]
+
+    # Serve existing static files directly.
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # All remaining paths belong to the React application.
+    RewriteRule ^ index.html [L]
 </IfModule>
